@@ -1,0 +1,3309 @@
+<!DOCTYPE html>
+<html lang="vi" class="antialiased">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LexiFlow — Personal Vocabulary Learning System</title>
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+          }
+        }
+      }
+    };
+  </script>
+  <!-- Supabase JS Client v2 -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 font-sans min-h-screen flex flex-col transition-colors duration-200 selection:bg-indigo-500/20">
+
+  <!-- ===================================================================== -->
+  <!-- TOP NAVIGATION BAR (4 Tabs: Home, Practice, Vocabulary, Settings)     -->
+  <!-- Automatically hidden during active Practice for Zen focus             -->
+  <!-- ===================================================================== -->
+  <header id="app-header" class="sticky top-0 z-30 bg-white/85 dark:bg-slate-900/85 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80">
+    <div class="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+      <!-- Brand -->
+      <button onclick="App.navigate('home')" class="flex items-center gap-2.5 text-left group focus:outline-none">
+        <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-bold text-lg shadow-sm group-hover:bg-indigo-700 transition">
+          L
+        </div>
+        <div class="hidden sm:block">
+          <div class="font-semibold text-sm tracking-tight leading-none">LexiFlow</div>
+          <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Personal Vocab Trainer</div>
+        </div>
+      </button>
+
+      <!-- 4-Tab Navigation -->
+      <nav class="flex items-center gap-1 bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl overflow-x-auto max-w-full">
+        <button data-nav="home" onclick="App.navigate('home')" class="nav-btn px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition whitespace-nowrap">Home</button>
+        <button data-nav="practice" onclick="App.navigate('practice')" class="nav-btn px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition whitespace-nowrap">Practice</button>
+        <button data-nav="vocab" onclick="App.navigate('vocab')" class="nav-btn px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition whitespace-nowrap">Vocabulary</button>
+        <button data-nav="settings" onclick="App.navigate('settings')" class="nav-btn px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition whitespace-nowrap">Settings</button>
+      </nav>
+
+      <!-- Sync Status & Theme Toggle -->
+      <div class="flex items-center gap-2">
+        <button id="sync-badge" onclick="App.navigate('settings')" title="Tài khoản & Đồng bộ Supabase" class="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-indigo-400 transition">
+          <span id="sync-dot" class="w-2 h-2 rounded-full bg-slate-400"></span>
+          <span id="sync-label">Local</span>
+        </button>
+        <button id="theme-toggle" onclick="App.toggleTheme()" aria-label="Đổi giao diện Sáng/Tối" class="p-2 rounded-xl text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition">
+          <svg id="icon-sun" class="w-5 h-5 hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"/></svg>
+          <svg id="icon-moon" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ===================================================================== -->
+  <!-- MAIN CONTENT CONTAINER                                                -->
+  <!-- ===================================================================== -->
+  <main id="app-main" class="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
+    <!-- Views are rendered dynamically here -->
+  </main>
+
+  <!-- ===================================================================== -->
+  <!-- GLOBAL MODAL CONTAINER                                                -->
+  <!-- ===================================================================== -->
+  <div id="modal-backdrop" class="fixed inset-0 z-50 hidden bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+    <div id="modal-panel" class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
+      <!-- Modal content injected here -->
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- TOAST NOTIFICATION CONTAINER (Replaces alert())                       -->
+  <!-- ===================================================================== -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- ===================================================================== -->
+  <!-- APPLICATION JAVASCRIPT                                                -->
+  <!-- ===================================================================== -->
+  <script>
+  (() => {
+    'use strict';
+
+    /* =======================================================================
+     * 1. CONFIGURATION & CONSTANTS
+     * ======================================================================= */
+    const CONFIG = {
+      SUPABASE_URL: 'https://valrbxleolpewwaepsde.supabase.co',
+      SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_NaHyhDfNZ0-PX_xASW1qDQ_Zz4Kr-dZ',
+      GEMINI_POOL_URL: 'https://valrbxleolpewwaepsde.supabase.co/functions/v1/gemini-pool',
+      DEEPINFRA_URL: 'https://api.deepinfra.com/v1/openai/chat/completions',
+      DEEPINFRA_MODEL: 'deepseek-ai/DeepSeek-V4-Flash',
+      GEMINI_DEFAULT_MODEL: 'gemini-3.8-flash',
+      GEMINI_MODELS: ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'],
+      DB_NAME: 'LexiFlowDB_v2',
+      DB_VERSION: 1,
+      STORAGE_KEYS: {
+        SETTINGS: 'lexiflow_settings_v2',
+        ACTIVE_SESSION: 'lexiflow_active_session_v2',
+        SYNC_QUEUE: 'lexiflow_sync_queue_v2',
+        AI_PROVIDER: 'lexiflow_ai_provider_v2',
+        DEEPINFRA_KEY: 'lexiflow_deepinfra_key_v2',
+        DEEPINFRA_MODEL: 'lexiflow_deepinfra_model_v2',
+        GEMINI_PRIVATE_KEY: 'lexiflow_gemini_private_key_v2',
+        GEMINI_MODEL: 'lexiflow_gemini_model_v2',
+      }
+    };
+
+    const DEFAULT_SETTINGS = {
+      theme: 'system', // 'light' | 'dark' | 'system'
+      timerPreset: 'normal', // 'relaxed' | 'normal' | 'fast'
+      questionsPerSession: 15,
+      practiceMode: 'adaptive',
+      soundEffects: true,
+      autoPlayAudio: true,
+    };
+
+    const MODES_META = {
+      multiple_choice: { label: 'Multiple Choice', short: 'EN → VI',    skill: 'recognition', type: 'choice', defaultSec: 30 },
+      active_recall:   { label: 'Active Recall',   short: 'VI → EN',    skill: 'recall',      type: 'input',  defaultSec: 45 },
+      listening:       { label: 'Listening',       short: 'Audio → EN', skill: 'listening',   type: 'input',  defaultSec: 45 },
+      missing_letters: { label: 'Missing Letters', short: 'Spelling',   skill: 'spelling',    type: 'input',  defaultSec: 35 },
+      context:         { label: 'Context Fill',    short: 'Ngữ cảnh',   skill: 'context',     type: 'input',  defaultSec: 45 },
+      collocation:     { label: 'Collocation',     short: 'Kết hợp từ', skill: 'collocation', type: 'choice', defaultSec: 30 },
+    };
+
+    /* =======================================================================
+     * 2. UTILITIES (Formatting, Escaping, Auth Helpers & Toast Notifications)
+     * ======================================================================= */
+    const Utils = {
+      escapeHtml(str) {
+        return String(str ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      },
+
+      slugify(str) {
+        const base = String(str || '')
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '_')
+          .replace(/^_+|_+$/g, '')
+          .slice(0, 48);
+        return base || ('item_' + Math.random().toString(36).slice(2, 8));
+      },
+
+      uid(prefix = 'id') {
+        return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      },
+
+      normalizeAnswer(str) {
+        return String(str || '')
+          .trim()
+          .toLowerCase()
+          .replace(/[’'`]/g, "'")
+          .replace(/[^a-z0-9'\-\s]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+      },
+
+      formatTime(seconds) {
+        const s = Math.max(0, Math.ceil(Number(seconds) || 0));
+        const m = Math.floor(s / 60);
+        const rem = s % 60;
+        return m > 0 ? `${m}:${String(rem).padStart(2, '0')}` : `${rem}s`;
+      },
+
+      todayKey(dateObj = new Date()) {
+        const y = dateObj.getFullYear();
+        const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+        const d = String(dateObj.getDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+      },
+
+      usernameToEmail(rawUser) {
+        const raw = String(rawUser || '').trim().toLowerCase();
+        if (!raw) return '';
+        if (raw.includes('@')) {
+          return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw) ? raw : '';
+        }
+        const cleaned = raw.replace(/[^a-z0-9._-]/g, '');
+        if (cleaned.length < 3) return '';
+        return `${cleaned}@lexiflow.local`;
+      },
+
+      toast(message, type = 'info') {
+        const container = document.getElementById('toast-container');
+        if (!container) return;
+        const palette = {
+          success: 'bg-emerald-600 text-white border-emerald-500',
+          error:   'bg-rose-600 text-white border-rose-500',
+          warning: 'bg-amber-500 text-slate-950 border-amber-400',
+          info:    'bg-slate-900 dark:bg-slate-800 text-white border-slate-700',
+        };
+        const el = document.createElement('div');
+        el.className = `pointer-events-auto px-4 py-3 rounded-xl border shadow-lg text-xs sm:text-sm font-medium transition-all duration-200 opacity-0 translate-y-2 ${palette[type] || palette.info}`;
+        el.textContent = String(message || '');
+        container.appendChild(el);
+        requestAnimationFrame(() => {
+          el.classList.remove('opacity-0', 'translate-y-2');
+        });
+        setTimeout(() => {
+          el.classList.add('opacity-0', 'translate-y-2');
+          setTimeout(() => el.remove(), 220);
+        }, 3800);
+      }
+    };
+
+    /* =======================================================================
+     * 3. AUDIO ENGINE (Web Speech TTS + Synthesized Web Audio Feedback)
+     * ======================================================================= */
+    const AudioEngine = {
+      audioCtx: null,
+
+      canSpeak() {
+        return typeof window !== 'undefined' && 'speechSynthesis' in window;
+      },
+
+      speak(text, slow = false) {
+        if (!text || !this.canSpeak()) return;
+        try {
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(String(text));
+          utter.lang = 'en-US';
+          utter.rate = slow ? 0.65 : 0.95;
+          const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+          const preferred = voices.find(v => /^en[-_](US|GB)/i.test(v.lang)) || voices.find(v => /^en/i.test(v.lang));
+          if (preferred) utter.voice = preferred;
+          window.speechSynthesis.speak(utter);
+        } catch (e) {}
+      },
+
+      playFeedback(type) {
+        if (!Store.settings?.soundEffects) return;
+        try {
+          const Ctx = window.AudioContext || window.webkitAudioContext;
+          if (!Ctx) return;
+          if (!this.audioCtx) this.audioCtx = new Ctx();
+          if (this.audioCtx.state === 'suspended') this.audioCtx.resume();
+
+          const now = this.audioCtx.currentTime;
+          const osc = this.audioCtx.createOscillator();
+          const gain = this.audioCtx.createGain();
+          osc.connect(gain);
+          gain.connect(this.audioCtx.destination);
+
+          if (type === 'correct') {
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(523.25, now);
+            osc.frequency.exponentialRampToValueAtTime(783.99, now + 0.12);
+            gain.gain.setValueAtTime(0.08, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+            osc.start(now);
+            osc.stop(now + 0.23);
+          } else {
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(240, now);
+            osc.frequency.exponentialRampToValueAtTime(160, now + 0.16);
+            gain.gain.setValueAtTime(0.09, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+            osc.start(now);
+            osc.stop(now + 0.23);
+          }
+        } catch (e) {}
+      }
+    };
+
+    /* =======================================================================
+     * 4. INDEXEDDB LOCAL STORAGE LAYER (Offline-First with Memory Fallback)
+     * ======================================================================= */
+    const IDB = {
+      db: null,
+      memoryFallback: { sets: [], items: [], progress: [], logs: [] },
+
+      open() {
+        return new Promise((resolve) => {
+          if (typeof indexedDB === 'undefined') {
+            resolve(null);
+            return;
+          }
+          try {
+            const req = indexedDB.open(CONFIG.DB_NAME, CONFIG.DB_VERSION);
+            req.onupgradeneeded = (ev) => {
+              const db = ev.target.result;
+              if (!db.objectStoreNames.contains('sets')) db.createObjectStore('sets', { keyPath: 'id' });
+              if (!db.objectStoreNames.contains('items')) db.createObjectStore('items', { keyPath: 'id' });
+              if (!db.objectStoreNames.contains('progress')) db.createObjectStore('progress', { keyPath: 'item_id' });
+              if (!db.objectStoreNames.contains('logs')) db.createObjectStore('logs', { keyPath: 'id' });
+            };
+            req.onsuccess = (ev) => {
+              this.db = ev.target.result;
+              resolve(this.db);
+            };
+            req.onerror = () => resolve(null);
+          } catch (e) {
+            resolve(null);
+          }
+        });
+      },
+
+      getAll(storeName) {
+        return new Promise((resolve) => {
+          if (!this.db) return resolve([...(this.memoryFallback[storeName] || [])]);
+          try {
+            const tx = this.db.transaction(storeName, 'readonly');
+            const req = tx.objectStore(storeName).getAll();
+            req.onsuccess = () => resolve(req.result || []);
+            req.onerror = () => resolve([]);
+          } catch (e) {
+            resolve([]);
+          }
+        });
+      },
+
+      put(storeName, value) {
+        return new Promise((resolve) => {
+          if (!this.db) {
+            const list = this.memoryFallback[storeName] || [];
+            const keyField = storeName === 'progress' ? 'item_id' : 'id';
+            const idx = list.findIndex(x => x[keyField] === value[keyField]);
+            if (idx >= 0) list[idx] = value;
+            else list.push(value);
+            return resolve(true);
+          }
+          try {
+            const tx = this.db.transaction(storeName, 'readwrite');
+            tx.objectStore(storeName).put(value);
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => resolve(false);
+          } catch (e) {
+            resolve(false);
+          }
+        });
+      },
+
+      putMany(storeName, values) {
+        if (!Array.isArray(values) || !values.length) return Promise.resolve(true);
+        return new Promise((resolve) => {
+          if (!this.db) {
+            values.forEach(v => this.put(storeName, v));
+            return resolve(true);
+          }
+          try {
+            const tx = this.db.transaction(storeName, 'readwrite');
+            const st = tx.objectStore(storeName);
+            values.forEach(v => st.put(v));
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => resolve(false);
+          } catch (e) {
+            resolve(false);
+          }
+        });
+      },
+
+      delete(storeName, key) {
+        return new Promise((resolve) => {
+          if (!this.db) {
+            const keyField = storeName === 'progress' ? 'item_id' : 'id';
+            this.memoryFallback[storeName] = (this.memoryFallback[storeName] || []).filter(x => x[keyField] !== key);
+            return resolve(true);
+          }
+          try {
+            const tx = this.db.transaction(storeName, 'readwrite');
+            tx.objectStore(storeName).delete(key);
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => resolve(false);
+          } catch (e) {
+            resolve(false);
+          }
+        });
+      }
+    };
+
+    /* =======================================================================
+     * 5. STARTER VOCABULARY PACK (Loaded on First Launch)
+     * ======================================================================= */
+    const STARTER_SET = {
+      id: 'set_ielts_starter',
+      title: 'IELTS Academic Core',
+      source: 'Starter Pack',
+      is_public: false,
+      created_at: new Date().toISOString(),
+    };
+
+    const STARTER_ITEMS = [
+      {
+        id: 'mitigate', set_id: 'set_ielts_starter', term: 'mitigate', type: 'word', pos: 'verb',
+        ipa: '/ˈmɪtɪɡeɪt/', meanings_vi: ['giảm nhẹ', 'làm dịu bớt'],
+        definition_en: 'To make something harmful, unpleasant, or bad less severe or serious.',
+        accepted_answers: ['mitigate'], synonyms: ['alleviate', 'lessen'], antonyms: ['aggravate'],
+        collocations: ['mitigate the impact', 'mitigate risks', 'mitigate climate change'],
+        examples: [{ en: 'Governments must take urgent action to mitigate the effects of climate change.', vi: 'Chính phủ cần hành động khẩn cấp để giảm nhẹ tác động của biến đổi khí hậu.', blank: 'mitigate' }],
+        tags: ['IELTS', 'environment'], difficulty: 3
+      },
+      {
+        id: 'ubiquitous', set_id: 'set_ielts_starter', term: 'ubiquitous', type: 'word', pos: 'adjective',
+        ipa: '/juːˈbɪkwɪtəs/', meanings_vi: ['phổ biến khắp nơi', 'có mặt ở mọi nơi'],
+        definition_en: 'Seeming to be everywhere or in several places at the same time.',
+        accepted_answers: ['ubiquitous'], synonyms: ['omnipresent', 'pervasive'], antonyms: ['rare', 'scarce'],
+        collocations: ['become ubiquitous', 'ubiquitous presence', 'ubiquitous technology'],
+        examples: [{ en: 'Smartphones have become ubiquitous in modern urban life.', vi: 'Điện thoại thông minh đã trở nên phổ biến khắp nơi trong đời sống đô thị hiện đại.', blank: 'ubiquitous' }],
+        tags: ['IELTS', 'technology'], difficulty: 4
+      },
+      {
+        id: 'relinquish', set_id: 'set_ielts_starter', term: 'relinquish', type: 'word', pos: 'verb',
+        ipa: '/rɪˈlɪŋkwɪʃ/', meanings_vi: ['từ bỏ', 'nhượng lại'],
+        definition_en: 'To give up power, control, or a claim voluntarily or unwillingly.',
+        accepted_answers: ['relinquish'], synonyms: ['surrender', 'renounce'], antonyms: ['retain', 'keep'],
+        collocations: ['relinquish control', 'relinquish power', 'relinquish a claim'],
+        examples: [{ en: 'The founder was reluctant to relinquish control of the company.', vi: 'Người sáng lập miễn cưỡng từ bỏ quyền kiểm soát công ty.', blank: 'relinquish' }],
+        tags: ['IELTS', 'business'], difficulty: 4
+      },
+      {
+        id: 'exacerbate', set_id: 'set_ielts_starter', term: 'exacerbate', type: 'word', pos: 'verb',
+        ipa: '/ɪɡˈzæsəbeɪt/', meanings_vi: ['làm trầm trọng thêm'],
+        definition_en: 'To make a problem, bad situation, or negative feeling worse.',
+        accepted_answers: ['exacerbate'], synonyms: ['worsen', 'aggravate'], antonyms: ['alleviate', 'mitigate'],
+        collocations: ['exacerbate the problem', 'exacerbate inequality', 'exacerbate tensions'],
+        examples: [{ en: 'Rapid urbanization can exacerbate housing shortages in major cities.', vi: 'Đô thị hóa nhanh có thể làm trầm trọng thêm tình trạng thiếu nhà ở tại các thành phố lớn.', blank: 'exacerbate' }],
+        tags: ['IELTS', 'society'], difficulty: 4
+      },
+      {
+        id: 'pragmatic', set_id: 'set_ielts_starter', term: 'pragmatic', type: 'word', pos: 'adjective',
+        ipa: '/præɡˈmætɪk/', meanings_vi: ['thực tế', 'thực dụng'],
+        definition_en: 'Dealing with problems in a practical and sensible way rather than following fixed theories.',
+        accepted_answers: ['pragmatic'], synonyms: ['practical', 'realistic'], antonyms: ['idealistic', 'impractical'],
+        collocations: ['a pragmatic approach', 'pragmatic solution', 'pragmatic policy'],
+        examples: [{ en: 'Policymakers need a pragmatic approach to balance economic growth and sustainability.', vi: 'Các nhà hoạch định chính sách cần cách tiếp cận thực tế để cân bằng tăng trưởng kinh tế và bền vững.', blank: 'pragmatic' }],
+        tags: ['IELTS', 'policy'], difficulty: 3
+      },
+      {
+        id: 'resilient', set_id: 'set_ielts_starter', term: 'resilient', type: 'word', pos: 'adjective',
+        ipa: '/rɪˈzɪliənt/', meanings_vi: ['kiên cường', 'có khả năng phục hồi nhanh'],
+        definition_en: 'Able to recover quickly from difficult conditions or setbacks.',
+        accepted_answers: ['resilient'], synonyms: ['adaptable', 'tough'], antonyms: ['fragile', 'vulnerable'],
+        collocations: ['resilient economy', 'resilient community', 'remain resilient'],
+        examples: [{ en: 'Local businesses proved remarkably resilient during the economic downturn.', vi: 'Các doanh nghiệp địa phương tỏ ra kiên cường đáng kể trong giai đoạn suy thoái kinh tế.', blank: 'resilient' }],
+        tags: ['IELTS', 'economy'], difficulty: 3
+      },
+      {
+        id: 'scrutinize', set_id: 'set_ielts_starter', term: 'scrutinize', type: 'word', pos: 'verb',
+        ipa: '/ˈskruːtənaɪz/', meanings_vi: ['xem xét kỹ lưỡng', 'săm soi'],
+        definition_en: 'To examine or inspect something closely and thoroughly.',
+        accepted_answers: ['scrutinize', 'scrutinise'], synonyms: ['examine', 'inspect'], antonyms: ['overlook', 'glance'],
+        collocations: ['scrutinize data', 'closely scrutinize', 'scrutinize every detail'],
+        examples: [{ en: 'Reviewers must carefully scrutinize the methodology before publishing the study.', vi: 'Người phản biện phải xem xét kỹ lưỡng phương pháp nghiên cứu trước khi xuất bản.', blank: 'scrutinize' }],
+        tags: ['IELTS', 'research'], difficulty: 4
+      },
+      {
+        id: 'bear the brunt of', set_id: 'set_ielts_starter', term: 'bear the brunt of', type: 'phrase', pos: 'idiom',
+        ipa: '/beə ðə brʌnt əv/', meanings_vi: ['gánh chịu hậu quả nặng nề nhất của'],
+        definition_en: 'To suffer the worst part of an unpleasant or harmful situation.',
+        accepted_answers: ['bear the brunt of'], synonyms: ['suffer most from'], antonyms: [],
+        collocations: ['bear the brunt of inflation', 'bear the brunt of cuts', 'bear the brunt of climate change'],
+        examples: [{ en: 'Low-income households often bear the brunt of rising energy prices.', vi: 'Các hộ gia đình thu nhập thấp thường gánh chịu hậu quả nặng nề nhất của giá năng lượng tăng cao.', blank: 'bear the brunt of' }],
+        tags: ['IELTS', 'idiom'], difficulty: 4
+      },
+      {
+        id: 'bolster', set_id: 'set_ielts_starter', term: 'bolster', type: 'word', pos: 'verb',
+        ipa: '/ˈbəʊlstə(r)/', meanings_vi: ['củng cố', 'tăng cường'],
+        definition_en: 'To support, strengthen, or encourage something.',
+        accepted_answers: ['bolster'], synonyms: ['strengthen', 'reinforce'], antonyms: ['undermine', 'weaken'],
+        collocations: ['bolster confidence', 'bolster the economy', 'bolster support'],
+        examples: [{ en: 'New infrastructure investments are expected to bolster regional trade.', vi: 'Các khoản đầu tư hạ tầng mới được kỳ vọng sẽ củng cố thương mại khu vực.', blank: 'bolster' }],
+        tags: ['IELTS', 'economy'], difficulty: 3
+      },
+      {
+        id: 'conducive', set_id: 'set_ielts_starter', term: 'conducive', type: 'word', pos: 'adjective',
+        ipa: '/kənˈdjuːsɪv/', meanings_vi: ['có lợi cho', 'tạo điều kiện cho'],
+        definition_en: 'Making a certain situation or outcome likely or possible.',
+        accepted_answers: ['conducive'], synonyms: ['favorable', 'beneficial'], antonyms: ['detrimental', 'hindering'],
+        collocations: ['conducive to learning', 'conducive environment', 'conducive to growth'],
+        examples: [{ en: 'A quiet, clutter-free workspace is highly conducive to deep concentration.', vi: 'Một không gian làm việc yên tĩnh, gọn gàng rất có lợi cho sự tập trung sâu.', blank: 'conducive' }],
+        tags: ['IELTS', 'education'], difficulty: 3
+      }
+    ];
+
+    /* =======================================================================
+     * 6 & 7A. APPLICATION STORE (Local IndexedDB + Supabase Cloud Sync)
+     * ======================================================================= */
+    const Store = {
+      supabase: null,
+      user: null,
+      syncStatus: 'local', // 'local' | 'syncing' | 'synced' | 'error'
+      syncErrorMsg: '',
+      settings: { ...DEFAULT_SETTINGS },
+      sets: [],
+      items: [],
+      progress: {},
+      logs: [],
+      communityPacks: [],
+      communityLoaded: false,
+      aiProvider: 'pool_gemini',
+      deepInfraKey: '',
+      deepInfraModel: CONFIG.DEEPINFRA_MODEL,
+      geminiPrivateKey: '',
+      geminiModel: CONFIG.GEMINI_DEFAULT_MODEL,
+      lastAIUsage: '',
+
+      async init() {
+        this.loadLocalPrefs();
+        GeminiPool.init();
+        await IDB.open();
+
+        this.sets = await IDB.getAll('sets');
+        this.items = await IDB.getAll('items');
+        const progArr = await IDB.getAll('progress');
+        this.progress = {};
+        progArr.forEach(p => { if (p && p.item_id) this.progress[p.item_id] = p; });
+        this.logs = await IDB.getAll('logs');
+        this.logs.sort((a, b) => String(a.answered_at || '').localeCompare(String(b.answered_at || '')));
+
+        if (!this.items.length) {
+          this.sets = [{ ...STARTER_SET }];
+          this.items = STARTER_ITEMS.map(it => ({ ...it, created_at: new Date().toISOString() }));
+          await IDB.putMany('sets', this.sets);
+          await IDB.putMany('items', this.items);
+        }
+
+        await this.initSupabase();
+        this.updateSyncBadge();
+      },
+
+      loadLocalPrefs() {
+        try {
+          const rawSettings = localStorage.getItem(CONFIG.STORAGE_KEYS.SETTINGS);
+          if (rawSettings) {
+            this.settings = { ...DEFAULT_SETTINGS, ...JSON.parse(rawSettings) };
+          }
+        } catch (e) {}
+
+        try {
+          const savedProvider = localStorage.getItem(CONFIG.STORAGE_KEYS.AI_PROVIDER);
+          if (['pool_gemini', 'private_gemini', 'private_deepinfra'].includes(savedProvider)) {
+            this.aiProvider = savedProvider;
+          }
+          this.deepInfraKey = localStorage.getItem(CONFIG.STORAGE_KEYS.DEEPINFRA_KEY) || '';
+          this.deepInfraModel = localStorage.getItem(CONFIG.STORAGE_KEYS.DEEPINFRA_MODEL) || CONFIG.DEEPINFRA_MODEL;
+          this.geminiPrivateKey = localStorage.getItem(CONFIG.STORAGE_KEYS.GEMINI_PRIVATE_KEY) || '';
+          this.geminiModel = localStorage.getItem(CONFIG.STORAGE_KEYS.GEMINI_MODEL) || CONFIG.GEMINI_DEFAULT_MODEL;
+        } catch (e) {}
+      },
+
+      saveSettings() {
+        try {
+          localStorage.setItem(CONFIG.STORAGE_KEYS.SETTINGS, JSON.stringify(this.settings));
+        } catch (e) {}
+      },
+
+      saveAIConfig(cfg = {}) {
+        try {
+          if (cfg.provider && ['pool_gemini', 'private_gemini', 'private_deepinfra'].includes(cfg.provider)) {
+            this.aiProvider = cfg.provider;
+            localStorage.setItem(CONFIG.STORAGE_KEYS.AI_PROVIDER, this.aiProvider);
+          }
+          if (cfg.deepInfraKey !== undefined) {
+            this.deepInfraKey = AIService.cleanApiKey(cfg.deepInfraKey);
+            localStorage.setItem(CONFIG.STORAGE_KEYS.DEEPINFRA_KEY, this.deepInfraKey);
+          }
+          if (cfg.deepInfraModel !== undefined) {
+            this.deepInfraModel = String(cfg.deepInfraModel || '').trim() || CONFIG.DEEPINFRA_MODEL;
+            localStorage.setItem(CONFIG.STORAGE_KEYS.DEEPINFRA_MODEL, this.deepInfraModel);
+          }
+          if (cfg.geminiPrivateKey !== undefined) {
+            this.geminiPrivateKey = AIService.cleanApiKey(cfg.geminiPrivateKey);
+            localStorage.setItem(CONFIG.STORAGE_KEYS.GEMINI_PRIVATE_KEY, this.geminiPrivateKey);
+          }
+          if (cfg.geminiModel !== undefined) {
+            this.geminiModel = String(cfg.geminiModel || '').trim() || CONFIG.GEMINI_DEFAULT_MODEL;
+            localStorage.setItem(CONFIG.STORAGE_KEYS.GEMINI_MODEL, this.geminiModel);
+          }
+        } catch (e) {}
+      },
+
+      async initSupabase() {
+        if (typeof window.supabase === 'undefined' || !CONFIG.SUPABASE_URL || !CONFIG.SUPABASE_PUBLISHABLE_KEY) {
+          return;
+        }
+        try {
+          this.supabase = window.supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_PUBLISHABLE_KEY);
+          const { data } = await this.supabase.auth.getSession();
+          if (data?.session?.user) {
+            this.user = data.session.user;
+            this.syncStatus = 'synced';
+            this.updateSyncBadge();
+            this.syncWithSupabase(true);
+          }
+          this.supabase.auth.onAuthStateChange((_event, session) => {
+            this.user = session?.user || null;
+            this.syncStatus = this.user ? 'synced' : 'local';
+            this.updateSyncBadge();
+          });
+        } catch (e) {
+          this.supabase = null;
+        }
+      },
+
+      getUsername() {
+        if (!this.user) return '';
+        const metaName = this.user.user_metadata?.username;
+        if (metaName) return String(metaName);
+        return String(this.user.email || '').replace(/@lexiflow\.local$/i, '');
+      },
+
+      updateSyncBadge() {
+        const dot = document.getElementById('sync-dot');
+        const label = document.getElementById('sync-label');
+        if (!dot || !label) return;
+
+        if (!this.user) {
+          dot.className = 'w-2 h-2 rounded-full bg-slate-400';
+          label.textContent = 'Local';
+          return;
+        }
+        if (this.syncStatus === 'syncing') {
+          dot.className = 'w-2 h-2 rounded-full bg-amber-400 animate-pulse';
+          label.textContent = 'Syncing...';
+        } else if (this.syncStatus === 'error') {
+          dot.className = 'w-2 h-2 rounded-full bg-rose-500';
+          label.textContent = `@${this.getUsername()}`;
+        } else {
+          dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+          label.textContent = `@${this.getUsername()}`;
+        }
+      },
+
+      isSchemaMissingError(err) {
+        const msg = String(err?.message || err?.code || '');
+        return err?.code === 'PGRST205' || /schema cache|relation .* does not exist/i.test(msg);
+      },
+
+      getProgress(itemId) {
+        if (!this.progress[itemId]) {
+          this.progress[itemId] = {
+            item_id: itemId,
+            status: 'new',
+            correct: 0,
+            wrong: 0,
+            streak: 0,
+            mastery: 0,
+            needs_review: false,
+            next_review: new Date().toISOString(),
+            mode_stats: {},
+          };
+        }
+        return this.progress[itemId];
+      },
+
+      async saveProgressAndLog(progress, log) {
+        this.progress[progress.item_id] = progress;
+        this.logs.push(log);
+        if (this.logs.length > 2000) this.logs = this.logs.slice(-2000);
+        await IDB.put('progress', progress);
+        await IDB.put('logs', log);
+
+        if (this.user && this.supabase) {
+          if (!navigator.onLine) {
+            localStorage.setItem(CONFIG.STORAGE_KEYS.SYNC_QUEUE, '1');
+            return;
+          }
+          try {
+            await this.supabase.from('user_progress').upsert({
+              user_id: this.user.id,
+              item_id: progress.item_id,
+              status: progress.status,
+              correct: progress.correct || 0,
+              wrong: progress.wrong || 0,
+              streak: progress.streak || 0,
+              mastery: progress.mastery || 0,
+              needs_review: !!progress.needs_review,
+              next_review: progress.next_review || new Date().toISOString(),
+              mode_stats: progress.mode_stats || {},
+              updated_at: new Date().toISOString(),
+            }, { onConflict: 'user_id,item_id' });
+
+            await this.supabase.from('practice_logs').upsert({
+              id: log.id,
+              user_id: this.user.id,
+              item_id: log.item_id,
+              mode: log.mode,
+              is_correct: !!log.is_correct,
+              response_time: Number(log.response_time) || 0,
+              answered_at: log.answered_at || new Date().toISOString(),
+            }, { onConflict: 'id' });
+          } catch (e) {
+            localStorage.setItem(CONFIG.STORAGE_KEYS.SYNC_QUEUE, '1');
+          }
+        }
+      },
+
+      toSupabaseItem(item) {
+        return {
+          id: item.id,
+          term: item.term,
+          type: item.type || 'word',
+          pos: item.pos || '',
+          ipa: item.ipa || '',
+          meanings_vi: Array.isArray(item.meanings_vi) ? item.meanings_vi : [],
+          definition_en: item.definition_en || '',
+          accepted_answers: Array.isArray(item.accepted_answers) ? item.accepted_answers : [item.term],
+          synonyms: Array.isArray(item.synonyms) ? item.synonyms : [],
+          antonyms: Array.isArray(item.antonyms) ? item.antonyms : [],
+          collocations: Array.isArray(item.collocations) ? item.collocations : [],
+          examples: Array.isArray(item.examples) ? item.examples : [],
+          tags: Array.isArray(item.tags) ? item.tags : [],
+          difficulty: Number(item.difficulty) || 3,
+          created_at: item.created_at || new Date().toISOString(),
+        };
+      },
+
+      scopedSetId(setId) {
+        if (!this.user) return setId;
+        if (setId === 'set_ielts_starter' || setId === 'set_manual') {
+          return `${setId}_${this.user.id.slice(0, 8)}`;
+        }
+        return setId;
+      },
+
+      async saveItem(item) {
+        const clean = AIService.normalizeItem(item, item.set_id || this.sets[0]?.id || 'set_manual');
+        if (!clean) return;
+        const idx = this.items.findIndex(x => x.id === clean.id);
+        if (idx >= 0) this.items[idx] = clean;
+        else this.items.unshift(clean);
+        await IDB.put('items', clean);
+
+        if (!this.sets.find(s => s.id === clean.set_id)) {
+          const newSet = {
+            id: clean.set_id,
+            title: clean.set_id === 'set_manual' ? 'My Vocabulary' : 'Imported Set',
+            source: 'Personal',
+            is_public: false,
+            created_at: new Date().toISOString(),
+          };
+          this.sets.push(newSet);
+          await IDB.put('sets', newSet);
+        }
+
+        if (this.user && this.supabase) {
+          this.syncWithSupabase(true);
+        }
+      },
+
+      async deleteItem(itemId) {
+        this.items = this.items.filter(x => x.id !== itemId);
+        delete this.progress[itemId];
+        await IDB.delete('items', itemId);
+        await IDB.delete('progress', itemId);
+
+        if (this.user && this.supabase) {
+          try {
+            await this.supabase.from('user_progress').delete().eq('user_id', this.user.id).eq('item_id', itemId);
+            const userSetIds = this.sets.map(s => this.scopedSetId(s.id));
+            if (userSetIds.length) {
+              await this.supabase.from('vocabulary_set_items').delete().in('set_id', userSetIds).eq('item_id', itemId);
+            }
+          } catch (e) {}
+        }
+      },
+
+      async addBatchItems(rawItems, title = 'Vocabulary Set', source = 'AI') {
+        const setId = Utils.uid('set');
+        const newSet = {
+          id: setId,
+          title: String(title || 'Vocabulary Set').trim(),
+          source: String(source || '').trim(),
+          is_public: false,
+          created_at: new Date().toISOString(),
+        };
+
+        const existingTerms = new Set(this.items.map(i => Utils.normalizeAnswer(i.term)));
+        const existingIds = new Set(this.items.map(i => i.id));
+        const toAdd = [];
+        let skipped = 0;
+
+        for (const raw of (rawItems || [])) {
+          const item = AIService.normalizeItem(raw, setId);
+          if (!item) continue;
+          const normTerm = Utils.normalizeAnswer(item.term);
+          if (existingTerms.has(normTerm) || existingIds.has(item.id)) {
+            skipped++;
+            continue;
+          }
+          existingTerms.add(normTerm);
+          existingIds.add(item.id);
+          toAdd.push(item);
+        }
+
+        if (toAdd.length) {
+          this.sets.unshift(newSet);
+          this.items = [...toAdd, ...this.items];
+          await IDB.put('sets', newSet);
+          await IDB.putMany('items', toAdd);
+          if (this.user && this.supabase) {
+            this.syncWithSupabase(true);
+          }
+        }
+        return { added: toAdd.length, skipped };
+      },
+
+      async syncWithSupabase(silent = false) {
+        if (!this.user || !this.supabase) {
+          if (!silent) Utils.toast('Vui lòng đăng nhập để đồng bộ.', 'warning');
+          return false;
+        }
+        this.syncStatus = 'syncing';
+        this.syncErrorMsg = '';
+        this.updateSyncBadge();
+
+        try {
+          const uid = this.user.id;
+
+          // 1. Upload local items & sets
+          if (this.items.length) {
+            const itemRows = this.items.map(it => this.toSupabaseItem(it));
+            const { error: itemErr } = await this.supabase
+              .from('vocabulary_items')
+              .upsert(itemRows, { onConflict: 'id' });
+            if (itemErr) throw itemErr;
+          }
+
+          const setsToSync = this.sets.length ? this.sets : [{ ...STARTER_SET }];
+          const setRows = setsToSync.map(s => ({
+            id: this.scopedSetId(s.id),
+            user_id: uid,
+            title: s.title || 'My Vocabulary',
+            source: s.source || '',
+            is_public: !!s.is_public,
+            created_at: s.created_at || new Date().toISOString(),
+          }));
+          const { error: setErr } = await this.supabase
+            .from('vocabulary_sets')
+            .upsert(setRows, { onConflict: 'id' });
+          if (setErr) throw setErr;
+
+          const defaultScopedSet = setRows[0].id;
+          const validSetIds = new Set(setRows.map(s => s.id));
+          const linkRows = this.items.map(it => {
+            const mappedSet = this.scopedSetId(it.set_id || '');
+            return {
+              set_id: validSetIds.has(mappedSet) ? mappedSet : defaultScopedSet,
+              item_id: it.id,
+            };
+          });
+          if (linkRows.length) {
+            const { error: linkErr } = await this.supabase
+              .from('vocabulary_set_items')
+              .upsert(linkRows, { onConflict: 'set_id,item_id' });
+            if (linkErr) throw linkErr;
+          }
+
+          // 2. Upload progress & recent logs
+          const progList = Object.values(this.progress).filter(p => p && p.item_id && this.items.some(i => i.id === p.item_id));
+          if (progList.length) {
+            const progRows = progList.map(p => ({
+              user_id: uid,
+              item_id: p.item_id,
+              status: p.status || 'new',
+              correct: p.correct || 0,
+              wrong: p.wrong || 0,
+              streak: p.streak || 0,
+              mastery: p.mastery || 0,
+              needs_review: !!p.needs_review,
+              next_review: p.next_review || new Date().toISOString(),
+              mode_stats: p.mode_stats || {},
+              updated_at: new Date().toISOString(),
+            }));
+            const { error: progErr } = await this.supabase
+              .from('user_progress')
+              .upsert(progRows, { onConflict: 'user_id,item_id' });
+            if (progErr) throw progErr;
+          }
+
+          const recentLogs = this.logs.slice(-200).filter(l => l && l.id && this.items.some(i => i.id === l.item_id));
+          if (recentLogs.length) {
+            const logRows = recentLogs.map(l => ({
+              id: l.id,
+              user_id: uid,
+              item_id: l.item_id,
+              mode: l.mode,
+              is_correct: !!l.is_correct,
+              response_time: Number(l.response_time) || 0,
+              answered_at: l.answered_at || new Date().toISOString(),
+            }));
+            const { error: logErr } = await this.supabase
+              .from('practice_logs')
+              .upsert(logRows, { onConflict: 'id' });
+            if (logErr) throw logErr;
+          }
+
+          // 3. Pull remote sets, items, progress, logs to merge across devices
+          const { data: remoteSets, error: rSetErr } = await this.supabase
+            .from('vocabulary_sets')
+            .select('id, title, source, is_public, created_at')
+            .eq('user_id', uid);
+          if (rSetErr) throw rSetErr;
+
+          if (remoteSets?.length) {
+            const remoteSetIds = remoteSets.map(s => s.id);
+            const { data: remoteLinks } = await this.supabase
+              .from('vocabulary_set_items')
+              .select('set_id, item_id, vocabulary_items(*)')
+              .in('set_id', remoteSetIds);
+
+            const itemMap = new Map(this.items.map(i => [i.id, i]));
+            for (const row of (remoteLinks || [])) {
+              if (row.vocabulary_items) {
+                const norm = AIService.normalizeItem(row.vocabulary_items, row.set_id);
+                if (norm && !itemMap.has(norm.id)) {
+                  itemMap.set(norm.id, norm);
+                }
+              }
+            }
+            this.items = Array.from(itemMap.values());
+            await IDB.putMany('items', this.items);
+
+            const setMap = new Map(this.sets.map(s => [s.id, s]));
+            for (const rs of remoteSets) {
+              if (!setMap.has(rs.id)) setMap.set(rs.id, rs);
+            }
+            this.sets = Array.from(setMap.values());
+            await IDB.putMany('sets', this.sets);
+          }
+
+          const { data: remoteProg } = await this.supabase
+            .from('user_progress')
+            .select('*')
+            .eq('user_id', uid);
+          if (remoteProg?.length) {
+            const toSaveProg = [];
+            for (const rp of remoteProg) {
+              const local = this.progress[rp.item_id];
+              const localScore = local ? ((local.correct || 0) + (local.wrong || 0)) : -1;
+              const remoteScore = (rp.correct || 0) + (rp.wrong || 0);
+              if (!local || remoteScore >= localScore) {
+                const merged = {
+                  item_id: rp.item_id,
+                  status: rp.status || 'new',
+                  correct: rp.correct || 0,
+                  wrong: rp.wrong || 0,
+                  streak: rp.streak || 0,
+                  mastery: Number(rp.mastery) || 0,
+                  needs_review: !!rp.needs_review,
+                  next_review: rp.next_review || new Date().toISOString(),
+                  mode_stats: rp.mode_stats || {},
+                };
+                this.progress[rp.item_id] = merged;
+                toSaveProg.push(merged);
+              }
+            }
+            if (toSaveProg.length) await IDB.putMany('progress', toSaveProg);
+          }
+
+          const { data: remoteLogs } = await this.supabase
+            .from('practice_logs')
+            .select('*')
+            .eq('user_id', uid)
+            .order('answered_at', { ascending: false })
+            .limit(300);
+          if (remoteLogs?.length) {
+            const logMap = new Map(this.logs.map(l => [l.id, l]));
+            const newLogs = [];
+            for (const rl of remoteLogs) {
+              if (!logMap.has(rl.id)) {
+                logMap.set(rl.id, rl);
+                newLogs.push(rl);
+              }
+            }
+            if (newLogs.length) {
+              this.logs = Array.from(logMap.values()).sort((a, b) => String(a.answered_at || '').localeCompare(String(b.answered_at || '')));
+              await IDB.putMany('logs', newLogs);
+            }
+          }
+
+          localStorage.removeItem(CONFIG.STORAGE_KEYS.SYNC_QUEUE);
+          this.syncStatus = 'synced';
+          this.syncErrorMsg = '';
+          this.updateSyncBadge();
+          if (!silent) Utils.toast('Đồng bộ Supabase thành công!', 'success');
+          if (App.currentView === 'home' || App.currentView === 'vocab') App.render();
+          return true;
+        } catch (err) {
+          this.syncStatus = 'error';
+          this.syncErrorMsg = this.isSchemaMissingError(err)
+            ? 'Chưa tạo bảng trên Supabase.'
+            : (err?.message || 'Lỗi đồng bộ.');
+          this.updateSyncBadge();
+          if (!silent) Utils.toast(this.syncErrorMsg, 'error');
+          return false;
+        }
+      },
+
+      async fetchCommunityPacks(force = false) {
+        if (this.communityLoaded && !force) return this.communityPacks;
+        if (!this.supabase) return [];
+        try {
+          const { data: pubSets, error } = await this.supabase
+            .from('vocabulary_sets')
+            .select('id, title, source, created_at')
+            .eq('is_public', true)
+            .order('created_at', { ascending: false })
+            .limit(30);
+          if (error) throw error;
+
+          if (!pubSets?.length) {
+            this.communityPacks = [];
+            this.communityLoaded = true;
+            return [];
+          }
+
+          const ids = pubSets.map(s => s.id);
+          const { data: links, error: linkErr } = await this.supabase
+            .from('vocabulary_set_items')
+            .select('set_id, vocabulary_items(*)')
+            .in('set_id', ids);
+          if (linkErr) throw linkErr;
+
+          const grouped = new Map();
+          for (const row of (links || [])) {
+            if (!row.vocabulary_items) continue;
+            if (!grouped.has(row.set_id)) grouped.set(row.set_id, []);
+            const norm = AIService.normalizeItem(row.vocabulary_items, row.set_id);
+            if (norm) grouped.get(row.set_id).push(norm);
+          }
+
+          this.communityPacks = pubSets
+            .map(s => ({
+              id: s.id,
+              title: s.title,
+              source: s.source || '',
+              created_at: s.created_at,
+              items: grouped.get(s.id) || [],
+            }))
+            .filter(p => p.items.length > 0);
+
+          this.communityLoaded = true;
+          return this.communityPacks;
+        } catch (err) {
+          if (!this.isSchemaMissingError(err)) {
+            Utils.toast(`Không tải được Kho chung: ${err.message}`, 'error');
+          }
+          return this.communityPacks;
+        }
+      },
+
+      async shareToCommunity(title, itemIds) {
+        if (!this.user || !this.supabase) {
+          Utils.toast('Vui lòng đăng nhập trước khi chia sẻ.', 'warning');
+          return false;
+        }
+        try {
+          const selected = this.items.filter(i => itemIds.includes(i.id));
+          if (!selected.length) return false;
+
+          const itemRows = selected.map(it => this.toSupabaseItem(it));
+          const { error: iErr } = await this.supabase
+            .from('vocabulary_items')
+            .upsert(itemRows, { onConflict: 'id' });
+          if (iErr) throw iErr;
+
+          const setId = Utils.uid('pub');
+          const { error: sErr } = await this.supabase
+            .from('vocabulary_sets')
+            .insert({
+              id: setId,
+              user_id: this.user.id,
+              title: String(title).trim(),
+              source: `Chia sẻ bởi @${this.getUsername() || 'member'}`,
+              is_public: true,
+            });
+          if (sErr) throw sErr;
+
+          const links = selected.map(it => ({ set_id: setId, item_id: it.id }));
+          const { error: lErr } = await this.supabase
+            .from('vocabulary_set_items')
+            .insert(links);
+          if (lErr) throw lErr;
+
+          this.communityLoaded = false;
+          Utils.toast(`Đã chia sẻ "${title}" (${selected.length} từ) lên Kho chung!`, 'success');
+          return true;
+        } catch (err) {
+          Utils.toast(`Lỗi chia sẻ: ${err.message}`, 'error');
+          return false;
+        }
+      }
+    };
+
+    /* =======================================================================
+     * 7B. SHARED GEMINI FREE POOL (Proxied via Supabase Edge Function)
+     * - Zero API keys hardcoded in frontend or stored in browser localStorage
+     * - Server handles key rotation, daily/minute quota, and locked DB storage
+     * - Client keeps anti-spam gap, single-flight lock, and response cache
+     * ======================================================================= */
+    const GeminiPool = {
+      inFlight: false,
+      lastActionAt: 0,
+      lastStatus: 'ready', // 'ready' | 'busy' | 'error'
+      lastError: '',
+      lastModelUsed: '',
+      resultCache: new Map(),
+      MIN_ACTION_GAP_MS: 4500,
+
+      init() {
+        // Purge any legacy client-side pool keys/state left over from older builds
+        try {
+          localStorage.removeItem('lexiflow_gemini_pool_donated_v2');
+          localStorage.removeItem('lexiflow_gemini_pool_state_v2');
+        } catch (e) {}
+      },
+
+      maskKey(rawKey) {
+        const k = String(rawKey || '');
+        if (k.length <= 12) return '••••••';
+        return `${k.slice(0, 4)}•••${k.slice(-4)}`;
+      },
+
+      looksLikeGeminiKey(k) {
+        return String(k || '').trim().length >= 20;
+      },
+
+      getPoolStatus() {
+        return {
+          status: this.lastStatus,
+          lastError: this.lastError,
+          lastModelUsed: this.lastModelUsed || Store.geminiModel || CONFIG.GEMINI_DEFAULT_MODEL,
+        };
+      },
+
+      buildExhaustedMessage() {
+        return this.lastError || 'Pool Gemini miễn phí tạm bận hoặc đã hết lượt hôm nay. Bạn có thể hiến thêm key hoặc chuyển sang API riêng trong Settings.';
+      },
+
+      resetLocalHealth() {
+        this.lastStatus = 'ready';
+        this.lastError = '';
+        this.lastActionAt = 0;
+        this.resultCache.clear();
+      },
+
+      async callFunction(payload) {
+        const headers = {
+          'Content-Type': 'application/json',
+          'apikey': CONFIG.SUPABASE_PUBLISHABLE_KEY,
+        };
+        try {
+          if (Store.supabase) {
+            const { data } = await Store.supabase.auth.getSession();
+            const token = data?.session?.access_token;
+            if (token) headers['Authorization'] = `Bearer ${token}`;
+          }
+        } catch (e) {}
+
+        const res = await fetch(CONFIG.GEMINI_POOL_URL, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(payload),
+        });
+
+        let data = null;
+        try {
+          data = await res.json();
+        } catch (e) {
+          data = null;
+        }
+
+        if (!res.ok || !data || data.ok === false) {
+          const msg = data?.error || `Lỗi kết nối Pool Gemini (HTTP ${res.status}).`;
+          const err = new Error(msg);
+          err.httpStatus = res.status;
+          throw err;
+        }
+        return data;
+      },
+
+      async execute(cacheKey, requestPayload, opts = {}) {
+        if (cacheKey && this.resultCache.has(cacheKey)) {
+          return { ...this.resultCache.get(cacheKey), fromCache: true };
+        }
+        if (this.inFlight) {
+          throw new Error('Đang có yêu cầu AI đang chạy, vui lòng chờ hoàn tất.');
+        }
+        const now = Date.now();
+        const gap = now - this.lastActionAt;
+        if (this.lastActionAt > 0 && gap < this.MIN_ACTION_GAP_MS) {
+          const waitSec = Math.ceil((this.MIN_ACTION_GAP_MS - gap) / 1000);
+          throw new Error(`Chống spam: vui lòng chờ ${waitSec}s trước lượt gọi tiếp theo.`);
+        }
+
+        this.inFlight = true;
+        this.lastActionAt = now;
+
+        try {
+          const data = await this.callFunction({
+            action: 'generate',
+            ...requestPayload,
+          });
+          const modelUsed = data.model || requestPayload.model || CONFIG.GEMINI_DEFAULT_MODEL;
+          const usageText = `Pool chung · ${modelUsed}`;
+          this.lastStatus = 'ready';
+          this.lastError = '';
+          this.lastModelUsed = modelUsed;
+          Store.lastAIUsage = usageText;
+
+          const content = String(data.text || '').trim();
+          const result = opts.rawText
+            ? { text: content, usageText, model: modelUsed }
+            : { parsed: AIService.extractJsonPayload(content), usageText, model: modelUsed };
+
+          if (cacheKey) {
+            if (this.resultCache.size > 20) {
+              const oldest = this.resultCache.keys().next().value;
+              this.resultCache.delete(oldest);
+            }
+            this.resultCache.set(cacheKey, result);
+          }
+          return result;
+        } catch (err) {
+          const status = err?.httpStatus || 0;
+          this.lastStatus = (status === 429 || status === 503 || status === 502) ? 'busy' : 'error';
+          this.lastError = err?.message || 'Pool Gemini tạm bận, vui lòng thử lại sau.';
+          throw err;
+        } finally {
+          this.inFlight = false;
+        }
+      },
+
+      async donateKey(rawKey) {
+        const clean = AIService.cleanApiKey(rawKey);
+        if (!this.looksLikeGeminiKey(clean)) {
+          throw new Error('API key Gemini không hợp lệ (quá ngắn).');
+        }
+        const data = await this.callFunction({
+          action: 'donate',
+          api_key: clean,
+          donor_name: Store.getUsername() || 'anonymous',
+        });
+        this.lastStatus = 'ready';
+        this.lastError = '';
+        return {
+          masked: this.maskKey(clean),
+          message: data?.message || 'Cảm ơn bạn! Key đã được thêm vào Pool chung.',
+        };
+      }
+    };
+
+    /* =======================================================================
+     * 7C. AI SERVICE (Shared Free Gemini Pool + Private DeepInfra / Gemini)
+     * ======================================================================= */
+    const AIService = {
+      cleanApiKey(rawKey) {
+        return String(rawKey || '')
+          .trim()
+          .replace(/^["']|["']$/g, '')
+          .replace(/^Bearer\s+/i, '')
+          .trim();
+      },
+
+      formatUsage(usage, label) {
+        const parts = [];
+        if (label) parts.push(label);
+        const total = usage?.total_tokens ?? usage?.totalTokenCount;
+        if (typeof total === 'number') {
+          parts.push(`${total} tokens`);
+        }
+        if (usage && typeof usage.estimated_cost === 'number') {
+          parts.push(`$${usage.estimated_cost.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')}`);
+        }
+        return parts.join(' · ');
+      },
+
+      extractJsonPayload(rawText) {
+        const cleaned = String(rawText || '')
+          .replace(new RegExp('\\x60{3}(?:json)?', 'gi'), '')
+          .replace(new RegExp('\\x60{3}', 'g'), '')
+          .trim();
+
+        const tryParse = (str) => {
+          try { return JSON.parse(str); } catch (e) { return null; }
+        };
+
+        let parsed = tryParse(cleaned);
+        if (!parsed) {
+          const objStart = cleaned.indexOf('{');
+          const objEnd = cleaned.lastIndexOf('}');
+          if (objStart !== -1 && objEnd > objStart) {
+            parsed = tryParse(cleaned.slice(objStart, objEnd + 1));
+          }
+        }
+        if (!parsed) {
+          const arrStart = cleaned.indexOf('[');
+          const arrEnd = cleaned.lastIndexOf(']');
+          if (arrStart !== -1 && arrEnd > arrStart) {
+            parsed = tryParse(cleaned.slice(arrStart, arrEnd + 1));
+          }
+        }
+        if (!parsed) {
+          throw new Error('Phản hồi từ AI không đúng định dạng JSON.');
+        }
+
+        const rawList = Array.isArray(parsed)
+          ? parsed
+          : (Array.isArray(parsed.items) ? parsed.items : []);
+        const items = rawList.map(r => this.normalizeItem(r)).filter(Boolean);
+        return { items };
+      },
+
+      normalizeItem(raw, fallbackSetId = '') {
+        if (!raw || typeof raw !== 'object') return null;
+        const term = String(raw.term || raw.word || '').trim();
+        if (!term) return null;
+
+        const meanings = Array.isArray(raw.meanings_vi)
+          ? raw.meanings_vi.map(s => String(s || '').trim()).filter(Boolean)
+          : (typeof raw.meanings_vi === 'string' && raw.meanings_vi.trim()
+            ? raw.meanings_vi.split(/[,;]/).map(s => s.trim()).filter(Boolean)
+            : []);
+
+        const collocations = Array.isArray(raw.collocations)
+          ? raw.collocations.map(s => String(s || '').trim()).filter(Boolean)
+          : (typeof raw.collocations === 'string' && raw.collocations.trim()
+            ? raw.collocations.split(',').map(s => s.trim()).filter(Boolean)
+            : []);
+
+        const examples = Array.isArray(raw.examples)
+          ? raw.examples.map(ex => {
+              if (typeof ex === 'string') return { en: ex.trim(), vi: '', blank: term };
+              if (ex && ex.en) return { en: String(ex.en).trim(), vi: String(ex.vi || '').trim(), blank: String(ex.blank || term).trim() };
+              return null;
+            }).filter(Boolean)
+          : [];
+
+        const accepted = Array.isArray(raw.accepted_answers) && raw.accepted_answers.length
+          ? raw.accepted_answers.map(s => String(s || '').trim()).filter(Boolean)
+          : [term];
+
+        return {
+          id: Utils.slugify(raw.id || term),
+          set_id: fallbackSetId || raw.set_id || '',
+          term,
+          type: ['word', 'phrase', 'structure'].includes(raw.type) ? raw.type : (term.includes(' ') ? 'phrase' : 'word'),
+          pos: String(raw.pos || '').trim(),
+          ipa: String(raw.ipa || '').trim(),
+          meanings_vi: meanings.length ? meanings : ['(chưa có nghĩa)'],
+          definition_en: String(raw.definition_en || '').trim(),
+          accepted_answers: accepted,
+          synonyms: Array.isArray(raw.synonyms) ? raw.synonyms.map(s => String(s || '').trim()).filter(Boolean) : [],
+          antonyms: Array.isArray(raw.antonyms) ? raw.antonyms.map(s => String(s || '').trim()).filter(Boolean) : [],
+          collocations,
+          examples,
+          tags: Array.isArray(raw.tags) ? raw.tags.map(s => String(s || '').trim()).filter(Boolean) : ['IELTS'],
+          difficulty: Math.min(5, Math.max(1, Number(raw.difficulty) || 3)),
+          created_at: raw.created_at || new Date().toISOString(),
+        };
+      },
+
+      async callGeminiEndpoint(endpointType, apiKey, model, systemPrompt, userPrompt, opts = {}) {
+        const url = endpointType === 'vertex_express'
+          ? `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(model)}:generateContent`
+          : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+
+        const payload = {
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+          generationConfig: {
+            temperature: opts.temperature !== undefined ? opts.temperature : 0.3,
+            maxOutputTokens: opts.maxTokens || 3500,
+          },
+        };
+        if (!opts.rawText) {
+          payload.generationConfig.responseMimeType = 'application/json';
+        }
+
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify(payload),
+        });
+
+        if (!res.ok) {
+          const errText = await res.text().catch(() => '');
+          let detail = errText;
+          try {
+            const parsedErr = JSON.parse(errText);
+            detail = parsedErr?.error?.message || errText;
+          } catch (e) {}
+          const err = new Error(`Gemini lỗi (${res.status}): ${String(detail).slice(0, 180)}`);
+          err.httpStatus = res.status;
+          err.rawDetail = errText;
+          throw err;
+        }
+
+        const data = await res.json();
+        const parts = data?.candidates?.[0]?.content?.parts || [];
+        const content = parts.map(p => p.text || '').join('').trim();
+        const usage = data?.usageMetadata || null;
+        const usageText = this.formatUsage(usage, model);
+        if (usageText) Store.lastAIUsage = usageText;
+
+        if (opts.rawText) {
+          return { text: content, usageText, usage, endpointUsed: endpointType };
+        }
+        const parsed = this.extractJsonPayload(content);
+        return { parsed, usageText, usage, endpointUsed: endpointType };
+      },
+
+      async callGemini(rawApiKey, systemPrompt, userPrompt, opts = {}) {
+        const apiKey = this.cleanApiKey(rawApiKey);
+        if (!apiKey) {
+          throw new Error('Chưa có Gemini API Key.');
+        }
+        const model = String(Store.geminiModel || CONFIG.GEMINI_DEFAULT_MODEL).trim() || CONFIG.GEMINI_DEFAULT_MODEL;
+        const preferred = opts.endpointHint || 'ai_studio';
+
+        try {
+          return await this.callGeminiEndpoint(preferred, apiKey, model, systemPrompt, userPrompt, opts);
+        } catch (err) {
+          // If an unverified AQ. key gets 401/403 on AI Studio, try Vertex Express once
+          if (
+            !opts.endpointHint &&
+            apiKey.startsWith('AQ.') &&
+            (err.httpStatus === 401 || err.httpStatus === 403)
+          ) {
+            return await this.callGeminiEndpoint('vertex_express', apiKey, model, systemPrompt, userPrompt, opts);
+          }
+          throw err;
+        }
+      },
+
+      async callDeepInfra(systemPrompt, userPrompt, opts = {}) {
+        const apiKey = this.cleanApiKey(Store.deepInfraKey);
+        if (!apiKey) {
+          throw new Error('Chưa có DeepInfra API Key. Hãy nhập key trong Settings.');
+        }
+        const model = String(Store.deepInfraModel || CONFIG.DEEPINFRA_MODEL).trim() || CONFIG.DEEPINFRA_MODEL;
+
+        const body = {
+          model,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+          temperature: opts.temperature !== undefined ? opts.temperature : 0.3,
+          max_tokens: opts.maxTokens || 3500,
+        };
+
+        const res = await fetch(CONFIG.DEEPINFRA_URL, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify(body),
+        });
+
+        if (!res.ok) {
+          const errText = await res.text().catch(() => '');
+          if (res.status === 401) {
+            throw new Error('DeepInfra lỗi 401: API Key không hợp lệ, đã hết hạn hoặc không có quyền dùng model này.');
+          }
+          if (res.status === 403) {
+            throw new Error('DeepInfra lỗi 403: Không có quyền truy cập model đã chọn.');
+          }
+          if (res.status === 429) {
+            throw new Error('DeepInfra lỗi 429: Vượt giới hạn request, vui lòng thử lại sau ít giây.');
+          }
+          let detail = errText;
+          try {
+            const parsedErr = JSON.parse(errText);
+            detail = parsedErr?.error?.message || parsedErr?.detail || errText;
+          } catch (e) {}
+          throw new Error(`DeepInfra lỗi (${res.status}): ${String(detail).slice(0, 180)}`);
+        }
+
+        const data = await res.json();
+        const content = data?.choices?.[0]?.message?.content || '';
+        const usage = data?.usage || null;
+        const usageText = this.formatUsage(usage, 'DeepInfra');
+        if (usageText) Store.lastAIUsage = usageText;
+
+        if (opts.rawText) {
+          return { text: content, usageText, usage };
+        }
+        const parsed = this.extractJsonPayload(content);
+        return { parsed, usageText, usage };
+      },
+
+      async dispatch(systemPrompt, userPrompt, opts = {}) {
+        const provider = Store.aiProvider || 'pool_gemini';
+        if (provider === 'private_deepinfra') {
+          return await this.callDeepInfra(systemPrompt, userPrompt, opts);
+        }
+        if (provider === 'private_gemini') {
+          const res = await this.callGemini(Store.geminiPrivateKey, systemPrompt, userPrompt, opts);
+          return { ...res, usageText: ['Gemini riêng', res.usageText].filter(Boolean).join(' · ') };
+        }
+        const model = String(Store.geminiModel || CONFIG.GEMINI_DEFAULT_MODEL).trim() || CONFIG.GEMINI_DEFAULT_MODEL;
+        const cacheKey = opts.cacheKey || null;
+        return await GeminiPool.execute(
+          cacheKey,
+          { system: systemPrompt, prompt: userPrompt, model },
+          opts
+        );
+      },
+
+      async testConnection() {
+        return await this.dispatch(
+          'Return valid JSON only.',
+          'Return {"ok":true}',
+          { rawText: true, temperature: 0, maxTokens: 16 }
+        );
+      },
+
+      async generateFromWordList(rawText) {
+        const systemPrompt = [
+          'You are an expert IELTS English-Vietnamese lexicographer.',
+          'Return ONLY valid JSON (no markdown fences, no commentary) with the exact shape:',
+          '{"items":[{"id":"slug","term":"word","type":"word|phrase|structure","pos":"verb|noun|adjective|adverb|idiom|phrase","ipa":"/ipa/","meanings_vi":["nghĩa 1","nghĩa 2"],"definition_en":"Concise English definition.","accepted_answers":["word"],"synonyms":["syn1"],"antonyms":[],"collocations":["colloc 1","colloc 2"],"examples":[{"en":"Natural academic example sentence.","vi":"Câu dịch tiếng Việt tự nhiên.","blank":"word"}],"tags":["IELTS"],"difficulty":3}]}',
+          'Do not invent inaccurate IPA. Ensure every example.en literally contains example.blank.',
+        ].join('\n');
+        const userPrompt = `Generate complete English-Vietnamese vocabulary entries for these items:\n${rawText}`;
+        return await this.dispatch(systemPrompt, userPrompt, {
+          cacheKey: `words::${Store.geminiModel}::${rawText.trim().toLowerCase()}`,
+        });
+      },
+
+      async extractFromPassage(passage) {
+        const systemPrompt = [
+          'You are an expert IELTS Reading teacher.',
+          'Extract 10-18 high-value B2-C2 academic words, phrases, or collocations from the passage (skip basic words).',
+          'Return ONLY valid JSON (no markdown fences, no commentary) with the exact shape:',
+          '{"items":[{"id":"slug","term":"word","type":"word|phrase|structure","pos":"verb|noun|adjective|adverb|idiom|phrase","ipa":"/ipa/","meanings_vi":["nghĩa 1","nghĩa 2"],"definition_en":"Concise English definition.","accepted_answers":["word"],"synonyms":["syn1"],"antonyms":[],"collocations":["colloc 1","colloc 2"],"examples":[{"en":"Natural academic example sentence.","vi":"Câu dịch tiếng Việt tự nhiên.","blank":"word"}],"tags":["IELTS","reading"],"difficulty":4}]}',
+          'Prioritize contextual accuracy. Ensure every example.en literally contains example.blank.',
+        ].join('\n');
+        return await this.dispatch(systemPrompt, passage, {
+          cacheKey: `passage::${Store.geminiModel}::${passage.trim().slice(0, 220).toLowerCase()}`,
+        });
+      }
+    };
+
+    /* =======================================================================
+     * 8. LEARNING ENGINE (Spaced Repetition, 6-Mode Adaptive & Weak Words)
+     * ======================================================================= */
+    const LearningEngine = {
+      getEligibleModes(item) {
+        if (!item) return ['multiple_choice'];
+        const modes = [];
+        const hasMeanings = Array.isArray(item.meanings_vi) && item.meanings_vi.length > 0;
+        const term = String(item.term || '').trim();
+
+        if (hasMeanings) {
+          modes.push('multiple_choice', 'active_recall');
+        }
+        if (term && AudioEngine.canSpeak()) {
+          modes.push('listening');
+        }
+        if (term.length >= 3) {
+          modes.push('missing_letters');
+        }
+        const ex = item.examples?.[0];
+        if (ex && ex.en) {
+          const target = String(ex.blank || term).trim().toLowerCase();
+          if (target && ex.en.toLowerCase().includes(target)) {
+            modes.push('context');
+          }
+        }
+        if (Array.isArray(item.collocations) && item.collocations.length > 0) {
+          modes.push('collocation');
+        }
+
+        return modes.length ? modes : ['multiple_choice'];
+      },
+
+      getDueItems() {
+        const now = Date.now();
+        return Store.items.filter(item => {
+          const p = Store.getProgress(item.id);
+          if (p.status === 'new' || p.needs_review) return true;
+          const dueTs = p.next_review ? new Date(p.next_review).getTime() : 0;
+          return isNaN(dueTs) || dueTs <= now;
+        });
+      },
+
+      getWeakWords() {
+        const weak = [];
+        for (const item of Store.items) {
+          const p = Store.getProgress(item.id);
+          const total = (p.correct || 0) + (p.wrong || 0);
+          if (total === 0) continue;
+          const accuracy = Math.round(((p.correct || 0) / total) * 100);
+          if (p.needs_review || accuracy < 75 || (p.wrong || 0) >= 2) {
+            let weakestMode = null;
+            let lowestAcc = 101;
+            const stats = p.mode_stats || {};
+            for (const [mKey, ms] of Object.entries(stats)) {
+              const mTotal = (ms.correct || 0) + (ms.wrong || 0);
+              if (mTotal === 0) continue;
+              const mAcc = Math.round(((ms.correct || 0) / mTotal) * 100);
+              if (mAcc < lowestAcc) {
+                lowestAcc = mAcc;
+                weakestMode = mKey;
+              }
+            }
+            const reason = weakestMode && MODES_META[weakestMode] && lowestAcc < 80
+              ? `Yếu ở ${MODES_META[weakestMode].label} (${lowestAcc}%)`
+              : `Sai ${p.wrong || 0}/${total} lần`;
+            weak.push({ item, progress: p, accuracy, reason });
+          }
+        }
+        weak.sort((a, b) => a.accuracy - b.accuracy || (b.progress.wrong || 0) - (a.progress.wrong || 0));
+        return weak;
+      },
+
+      selectAdaptiveMode(item, lastMode = null, usedCounts = {}) {
+        const eligible = this.getEligibleModes(item);
+        const candidates = (eligible.length > 1 && lastMode)
+          ? eligible.filter(m => m !== lastMode)
+          : eligible;
+        const p = Store.getProgress(item.id);
+        const modeStats = p.mode_stats || {};
+
+        let bestMode = candidates[0];
+        let bestScore = Infinity;
+
+        for (const m of candidates) {
+          const count = usedCounts[m] || 0;
+          const ms = modeStats[m];
+          const mTotal = ms ? (ms.correct || 0) + (ms.wrong || 0) : 0;
+          const accFactor = mTotal > 0 ? (ms.correct / mTotal) : 0.45;
+          const score = (count * 10) + (accFactor * 3) + Math.random() * 1.5;
+          if (score < bestScore) {
+            bestScore = score;
+            bestMode = m;
+          }
+        }
+        return bestMode;
+      },
+
+      buildSessionQueue(limit = 15, modeOverride = null) {
+        const maxQ = Math.max(1, Number(limit) || 15);
+        const practiceMode = (modeOverride && modeOverride !== 'weak')
+          ? modeOverride
+          : (Store.settings.practiceMode || 'adaptive');
+
+        const shuffle = (arr) => [...arr].sort(() => Math.random() - 0.5);
+
+        let pool = [];
+        if (modeOverride === 'weak') {
+          pool = this.getWeakWords().map(w => w.item);
+          if (!pool.length) return [];
+        } else {
+          const dueIds = new Set(this.getDueItems().map(i => i.id));
+          const due = shuffle(Store.items.filter(i => dueIds.has(i.id)));
+          const rest = shuffle(Store.items.filter(i => !dueIds.has(i.id)));
+          pool = [...due, ...rest];
+        }
+
+        if (practiceMode !== 'adaptive' && MODES_META[practiceMode]) {
+          pool = pool.filter(item => this.getEligibleModes(item).includes(practiceMode));
+          if (!pool.length) return [];
+        }
+
+        const selected = pool.slice(0, maxQ);
+        const queue = [];
+        const usedCounts = {};
+        let lastMode = null;
+
+        for (const item of selected) {
+          const mode = (practiceMode !== 'adaptive' && MODES_META[practiceMode])
+            ? practiceMode
+            : this.selectAdaptiveMode(item, lastMode, usedCounts);
+          usedCounts[mode] = (usedCounts[mode] || 0) + 1;
+          lastMode = mode;
+          queue.push({ itemId: item.id, mode });
+        }
+
+        return queue;
+      },
+
+      recordAnswer(itemId, mode, isCorrect, isTimeout, elapsedMs) {
+        const p = Store.getProgress(itemId);
+        if (!p.mode_stats || typeof p.mode_stats !== 'object') p.mode_stats = {};
+        if (!p.mode_stats[mode]) p.mode_stats[mode] = { correct: 0, wrong: 0, avg_time_ms: 0 };
+
+        const ms = p.mode_stats[mode];
+        const prevModeTotal = (ms.correct || 0) + (ms.wrong || 0);
+        ms.avg_time_ms = Math.round(((ms.avg_time_ms || 0) * prevModeTotal + (elapsedMs || 0)) / (prevModeTotal + 1));
+
+        if (isCorrect) {
+          p.correct = (p.correct || 0) + 1;
+          ms.correct = (ms.correct || 0) + 1;
+          p.streak = (p.streak || 0) + 1;
+
+          const total = p.correct + (p.wrong || 0);
+          const acc = total > 0 ? p.correct / total : 1;
+          const gain = p.streak >= 3 ? 20 : 18;
+          p.mastery = Math.min(100, Math.round(Math.min(acc * 100, (p.mastery || 0) + gain)));
+
+          if (p.streak >= 2) p.needs_review = false;
+
+          let intervalMs = 10 * 60 * 1000;
+          if (p.streak === 2) {
+            intervalMs = 24 * 60 * 60 * 1000;
+            p.status = 'learning';
+          } else if (p.streak === 3) {
+            intervalMs = 3 * 24 * 60 * 60 * 1000;
+            p.status = 'known';
+          } else if (p.streak === 4) {
+            intervalMs = 7 * 24 * 60 * 60 * 1000;
+            p.status = 'known';
+          } else if (p.streak >= 5) {
+            const days = Math.min(30, 14 + (p.streak - 5) * 5);
+            intervalMs = days * 24 * 60 * 60 * 1000;
+            p.status = 'known';
+          } else {
+            p.status = 'learning';
+          }
+          p.next_review = new Date(Date.now() + intervalMs).toISOString();
+        } else {
+          p.wrong = (p.wrong || 0) + 1;
+          ms.wrong = (ms.wrong || 0) + 1;
+          p.streak = 0;
+          p.needs_review = true;
+          p.status = 'learning';
+          p.mastery = Math.max(0, Math.round((p.mastery || 0) * 0.65));
+          p.next_review = new Date(Date.now() + 2 * 60 * 1000).toISOString();
+        }
+
+        const log = {
+          id: Utils.uid('log'),
+          item_id: itemId,
+          mode,
+          is_correct: !!isCorrect,
+          is_timeout: !!isTimeout,
+          response_time: Math.round((elapsedMs || 0) / 100) / 10,
+          answered_at: new Date().toISOString(),
+        };
+
+        Store.saveProgressAndLog(p, log);
+        return p;
+      }
+    };
+
+    /* =======================================================================
+     * 9. QUESTION GENERATOR (All 6 Exercise Formats)
+     * ======================================================================= */
+    const QuestionGenerator = {
+      generate(itemId, mode) {
+        const item = Store.items.find(i => i.id === itemId);
+        if (!item) return null;
+        switch (mode) {
+          case 'multiple_choice': return this.makeMultipleChoice(item);
+          case 'active_recall':   return this.makeActiveRecall(item);
+          case 'listening':       return this.makeListening(item);
+          case 'missing_letters': return this.makeMissingLetters(item);
+          case 'context':         return this.makeContext(item);
+          case 'collocation':     return this.makeCollocation(item);
+          default:                return this.makeMultipleChoice(item);
+        }
+      },
+
+      makeMultipleChoice(item) {
+        const correctText = item.meanings_vi.join(', ');
+        const distractors = Store.items
+          .filter(o => o.id !== item.id && o.meanings_vi?.length)
+          .sort(() => Math.random() - 0.5)
+          .slice(0, 3)
+          .map(o => o.meanings_vi.join(', '));
+        const fallbacks = ['tăng cường, củng cố', 'phân biệt, nhận diện', 'duy trì ổn định', 'trì hoãn, kéo dài'];
+        while (distractors.length < 3) {
+          const fb = fallbacks[distractors.length];
+          distractors.push(fb === correctText ? 'mở rộng phạm vi' : fb);
+        }
+        const options = [
+          { text: correctText, isCorrect: true },
+          ...distractors.map(t => ({ text: t, isCorrect: false }))
+        ].sort(() => Math.random() - 0.5);
+
+        return {
+          mode: 'multiple_choice', item,
+          promptTitle: item.term,
+          promptSub: [item.ipa, item.pos].filter(Boolean).join(' · '),
+          options,
+        };
+      },
+
+      makeActiveRecall(item) {
+        return {
+          mode: 'active_recall', item,
+          promptTitle: item.meanings_vi.join(' / '),
+          promptSub: item.definition_en || '',
+          accepted: [item.term, ...(item.accepted_answers || [])],
+        };
+      },
+
+      makeListening(item) {
+        return {
+          mode: 'listening', item,
+          promptTitle: 'Nghe và gõ lại từ',
+          promptSub: item.pos ? `Loại từ: ${item.pos}` : 'Nhấn Space để nghe lại · Shift + Space để nghe chậm',
+          accepted: [item.term, ...(item.accepted_answers || [])],
+        };
+      },
+
+      makeMissingLetters(item) {
+        const chars = item.term.split('');
+        const masked = chars.map((ch, idx) => {
+          if (ch === ' ' || ch === '-') return ch;
+          if (idx === 0 || idx === chars.length - 1) return ch;
+          return (idx % 2 === 1) ? '_' : ch;
+        }).join(' ');
+        return {
+          mode: 'missing_letters', item,
+          promptTitle: masked,
+          promptSub: item.meanings_vi.join(', '),
+          accepted: [item.term, ...(item.accepted_answers || [])],
+        };
+      },
+
+      makeContext(item) {
+        const ex = item.examples[0];
+        const target = ex.blank || item.term;
+        const regex = new RegExp(target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+        return {
+          mode: 'context', item,
+          promptTitle: ex.en.replace(regex, '________'),
+          promptSub: ex.vi || item.meanings_vi.join(', '),
+          accepted: [target, item.term, ...(item.accepted_answers || [])],
+        };
+      },
+
+      makeCollocation(item) {
+        const correctColloc = item.collocations[0];
+        const distractors = Store.items
+          .filter(o => o.id !== item.id && o.collocations?.length)
+          .sort(() => Math.random() - 0.5)
+          .slice(0, 3)
+          .map(o => o.collocations[0]);
+        const fallbacks = ['make a rapid decision', 'take heavy responsibility', 'conduct a broad survey'];
+        while (distractors.length < 3) distractors.push(fallbacks[distractors.length]);
+
+        const options = [
+          { text: correctColloc, isCorrect: true },
+          ...distractors.map(t => ({ text: t, isCorrect: false }))
+        ].sort(() => Math.random() - 0.5);
+
+        return {
+          mode: 'collocation', item,
+          promptTitle: item.term,
+          promptSub: `Chọn collocation tự nhiên · ${item.meanings_vi.join(', ')}`,
+          options,
+        };
+      }
+    };
+
+    /* =======================================================================
+     * 10. TIMER & KEYBOARD-FIRST CONTROLLER
+     * ======================================================================= */
+    const Timer = {
+      intervalId: null,
+      remaining: 0,
+      duration: 0,
+      startedAt: 0,
+      running: false,
+
+      getDurationForMode(mode) {
+        const preset = Store.settings.timerPreset;
+        if (preset === 'relaxed') return 0;
+        if (preset === 'fast') return 15;
+        return MODES_META[mode]?.defaultSec || 30;
+      },
+
+      start(seconds, onTick, onTimeout) {
+        this.stop();
+        this.duration = seconds;
+        this.remaining = seconds;
+        this.startedAt = performance.now();
+        this.running = true;
+
+        if (seconds <= 0) {
+          onTick(null, 100);
+          return;
+        }
+        onTick(this.remaining, 100);
+        this.intervalId = setInterval(() => {
+          if (!this.running) return;
+          const elapsed = (performance.now() - this.startedAt) / 1000;
+          this.remaining = Math.max(0, this.duration - elapsed);
+          onTick(this.remaining, (this.remaining / this.duration) * 100);
+          if (this.remaining <= 0) {
+            this.stop();
+            onTimeout();
+          }
+        }, 100);
+      },
+
+      stop() {
+        this.running = false;
+        if (this.intervalId) { clearInterval(this.intervalId); this.intervalId = null; }
+        return this.startedAt ? (performance.now() - this.startedAt) : 0;
+      }
+    };
+
+    const KeyboardController = {
+      init() {
+        window.addEventListener('keydown', (e) => this.handleKeyDown(e));
+      },
+      handleKeyDown(e) {
+        if (e.isComposing || e.keyCode === 229) return; // Respect Vietnamese IME
+
+        const modalOpen = !document.getElementById('modal-backdrop').classList.contains('hidden');
+        if (modalOpen) {
+          if (e.key === 'Escape') { e.preventDefault(); App.closeModal(); }
+          return;
+        }
+
+        if (App.currentView !== 'practice' || !PracticeEngine.session || PracticeEngine.session.completed) return;
+
+        const activeEl = document.activeElement;
+        const isTyping = activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA');
+        const phase = PracticeEngine.phase;
+        const q = PracticeEngine.currentQuestion;
+        if (!q) return;
+
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          PracticeEngine.exitSession();
+          return;
+        }
+
+        if (e.code === 'Space' && (!isTyping || phase === 'feedback')) {
+          e.preventDefault();
+          AudioEngine.speak(q.item.term, e.shiftKey);
+          return;
+        }
+
+        // Guard against double-triggering Enter
+        if (e.key === 'Enter' && e.repeat) {
+          e.preventDefault();
+          return;
+        }
+
+        if (phase === 'answering') {
+          const isChoice = MODES_META[q.mode].type === 'choice';
+          if (isChoice && !isTyping && ['1', '2', '3', '4'].includes(e.key)) {
+            e.preventDefault();
+            PracticeEngine.submitChoice(Number(e.key) - 1);
+            return;
+          }
+          if (!isChoice && e.key === 'Enter') {
+            e.preventDefault();
+            PracticeEngine.submitTextInput();
+            return;
+          }
+        } else if (phase === 'feedback' && e.key === 'Enter') {
+          e.preventDefault();
+          PracticeEngine.nextQuestion();
+        }
+      }
+    };
+
+    /* =======================================================================
+     * 11. PRACTICE ENGINE (Session Lifecycle & Zen Focus Mode)
+     * ======================================================================= */
+    const PracticeEngine = {
+      session: null,
+      currentQuestion: null,
+      phase: 'idle', // 'idle' | 'answering' | 'feedback'
+      lastResult: null,
+      answeredLock: false,
+      advancingLock: false,
+
+      hasSavedSession() {
+        try {
+          const raw = localStorage.getItem(CONFIG.STORAGE_KEYS.ACTIVE_SESSION);
+          if (!raw) return null;
+          const s = JSON.parse(raw);
+          if (s && !s.completed && s.queue && s.index < s.queue.length) return s;
+        } catch (e) {}
+        return null;
+      },
+
+      persistSession() {
+        if (!this.session || this.session.completed) {
+          localStorage.removeItem(CONFIG.STORAGE_KEYS.ACTIVE_SESSION);
+          return;
+        }
+        localStorage.setItem(CONFIG.STORAGE_KEYS.ACTIVE_SESSION, JSON.stringify(this.session));
+      },
+
+      startNew(modeOverride = null) {
+        const queue = LearningEngine.buildSessionQueue(Store.settings.questionsPerSession, modeOverride);
+        if (!queue.length) {
+          Utils.toast(modeOverride === 'weak' ? 'Tuyệt vời! Chưa có từ yếu nào cần ôn.' : 'Chưa có từ vựng nào để luyện tập.', 'info');
+          return;
+        }
+        this.session = {
+          id: Utils.uid('sess'),
+          modeOverride,
+          queue,
+          index: 0,
+          correct: 0,
+          wrong: 0,
+          totalTimeMs: 0,
+          completed: false,
+          startedAt: new Date().toISOString(),
+        };
+        this.currentQuestion = null;
+        this.persistSession();
+        App.navigate('practice', true);
+        this.loadCurrentQuestion();
+      },
+
+      resumeSaved() {
+        const saved = this.hasSavedSession();
+        if (!saved) { this.startNew(null); return; }
+        this.session = saved;
+        this.currentQuestion = null;
+        App.navigate('practice', true);
+        this.loadCurrentQuestion();
+      },
+
+      loadCurrentQuestion() {
+        Timer.stop();
+        this.advancingLock = false;
+        if (!this.session || this.session.index >= this.session.queue.length) {
+          this.finishSession();
+          return;
+        }
+        const entry = this.session.queue[this.session.index];
+        this.currentQuestion = QuestionGenerator.generate(entry.itemId, entry.mode);
+        if (!this.currentQuestion) {
+          this.session.index++;
+          this.loadCurrentQuestion();
+          return;
+        }
+        this.phase = 'answering';
+        this.lastResult = null;
+        this.answeredLock = false;
+        App.renderPractice();
+
+        const input = document.getElementById('practice-input');
+        if (input) setTimeout(() => input.focus(), 20);
+
+        if (this.currentQuestion.mode === 'listening' || (Store.settings.autoPlayAudio && this.currentQuestion.mode === 'multiple_choice')) {
+          setTimeout(() => AudioEngine.speak(this.currentQuestion.item.term, false), 120);
+        }
+
+        const secs = Timer.getDurationForMode(this.currentQuestion.mode);
+        Timer.start(
+          secs,
+          (rem) => {
+            const label = document.getElementById('timer-text');
+            if (label) {
+              label.textContent = rem === null ? '∞' : Utils.formatTime(rem);
+              if (rem !== null && rem <= 5) label.classList.add('text-rose-500');
+            }
+          },
+          () => this.handleTimeout()
+        );
+      },
+
+      submitChoice(idx) {
+        if (this.phase !== 'answering' || this.answeredLock) return;
+        const opt = this.currentQuestion.options[idx];
+        if (!opt) return;
+        this.finalizeAnswer(opt.isCorrect, false, opt.text, idx);
+      },
+
+      submitTextInput() {
+        if (this.phase !== 'answering' || this.answeredLock) return;
+        const input = document.getElementById('practice-input');
+        const val = input ? input.value.trim() : '';
+        if (!val) { if (input) input.focus(); return; }
+        const norm = Utils.normalizeAnswer(val);
+        const accepted = (this.currentQuestion.accepted || []).map(Utils.normalizeAnswer);
+        this.finalizeAnswer(accepted.includes(norm), false, val, -1);
+      },
+
+      giveUp() {
+        if (this.phase !== 'answering' || this.answeredLock) return;
+        this.finalizeAnswer(false, false, '(Bỏ qua)', -1);
+      },
+
+      handleTimeout() {
+        if (this.phase !== 'answering' || this.answeredLock) return;
+        this.finalizeAnswer(false, true, '(Hết giờ)', -1);
+      },
+
+      finalizeAnswer(isCorrect, isTimeout, userAnswer, selectedIdx) {
+        this.answeredLock = true;
+        const elapsedMs = Timer.stop();
+        this.phase = 'feedback';
+
+        this.session.totalTimeMs += elapsedMs;
+        if (isCorrect) this.session.correct += 1;
+        else this.session.wrong += 1;
+
+        const progress = LearningEngine.recordAnswer(
+          this.currentQuestion.item.id,
+          this.currentQuestion.mode,
+          isCorrect,
+          isTimeout,
+          elapsedMs
+        );
+
+        this.lastResult = { isCorrect, isTimeout, userAnswer, selectedIdx, elapsedMs, progress };
+        AudioEngine.playFeedback(isCorrect ? 'correct' : 'wrong');
+        if (Store.settings.autoPlayAudio && this.currentQuestion.mode !== 'multiple_choice') {
+          AudioEngine.speak(this.currentQuestion.item.term, false);
+        }
+
+        this.session.index += 1;
+        this.persistSession();
+        if (document.activeElement) document.activeElement.blur();
+        App.renderPractice();
+      },
+
+      nextQuestion() {
+        if (this.phase !== 'feedback' || this.advancingLock) return;
+        this.advancingLock = true;
+        this.loadCurrentQuestion();
+      },
+
+      finishSession() {
+        Timer.stop();
+        if (this.session) {
+          this.session.completed = true;
+          this.persistSession();
+        }
+        this.phase = 'idle';
+        App.renderPractice();
+      },
+
+      exitSession() {
+        Timer.stop();
+        if (this.phase === 'answering') this.currentQuestion = null;
+        this.persistSession();
+        App.navigate('home');
+      }
+    };
+
+    /* =======================================================================
+     * 13. MAIN APP CONTROLLER & UI RENDERERS
+     * ======================================================================= */
+    const App = {
+      currentView: 'home',
+      vocabSubTab: 'mine', // 'mine' | 'community' | 'ai'
+      aiMode: 'words',     // 'words' | 'passage'
+      bankFilter: { query: '', status: 'all', pos: 'all' },
+      pendingAIItems: null,
+      pendingAITitle: '',
+
+      async init() {
+        await Store.init();
+        this.applyTheme();
+        KeyboardController.init();
+        this.navigate('home');
+      },
+
+      applyTheme() {
+        const pref = Store.settings.theme;
+        const isDark = pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.classList.toggle('dark', isDark);
+        document.getElementById('icon-sun').classList.toggle('hidden', !isDark);
+        document.getElementById('icon-moon').classList.toggle('hidden', isDark);
+      },
+
+      toggleTheme() {
+        const isDark = document.documentElement.classList.contains('dark');
+        Store.settings.theme = isDark ? 'light' : 'dark';
+        Store.saveSettings();
+        this.applyTheme();
+      },
+
+      navigate(view, skipRender = false) {
+        if (this.currentView === 'practice' && view !== 'practice') Timer.stop();
+        this.currentView = view;
+
+        // Hide top header during active Practice for Zen focus
+        const header = document.getElementById('app-header');
+        if (header) header.classList.toggle('hidden', view === 'practice');
+
+        document.querySelectorAll('.nav-btn').forEach(btn => {
+          const active = btn.dataset.nav === view;
+          btn.className = active
+            ? 'nav-btn px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm transition whitespace-nowrap'
+            : 'nav-btn px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition whitespace-nowrap';
+        });
+
+        if (skipRender) return;
+        if (view === 'practice' && (!PracticeEngine.session || PracticeEngine.session.completed)) {
+          const saved = PracticeEngine.hasSavedSession();
+          if (saved) PracticeEngine.resumeSaved();
+          else PracticeEngine.startNew(null);
+          return;
+        }
+        this.render();
+      },
+
+      render() {
+        switch (this.currentView) {
+          case 'home':     this.renderHome(); break;
+          case 'practice': this.renderPractice(); break;
+          case 'vocab':    this.renderVocab(); break;
+          case 'settings': this.renderSettings(); break;
+        }
+      },
+
+      /* ===================== 1. HOME (MERGED DASHBOARD + STATS) ===================== */
+      renderHome() {
+        const total = Store.items.length;
+        let learning = 0, known = 0;
+        Store.items.forEach(i => {
+          const st = Store.getProgress(i.id).status;
+          if (st === 'learning') learning++;
+          else if (st === 'known') known++;
+        });
+        const dueCount = LearningEngine.getDueItems().length;
+        const weakWords = LearningEngine.getWeakWords();
+
+        const today = Utils.todayKey();
+        const todayLogs = Store.logs.filter(l => (l.answered_at || '').startsWith(today));
+        const goal = Store.settings.questionsPerSession;
+        const todayPct = Math.min(100, Math.round((todayLogs.length / goal) * 100));
+
+        const recentLogs = Store.logs.slice(-50);
+        const recentAcc = recentLogs.length
+          ? Math.round((recentLogs.filter(l => l.is_correct).length / recentLogs.length) * 100)
+          : 0;
+
+        // 7-day activity
+        const days = [];
+        for (let i = 6; i >= 0; i--) {
+          const d = new Date();
+          d.setDate(d.getDate() - i);
+          const key = Utils.todayKey(d);
+          const count = Store.logs.filter(l => (l.answered_at || '').startsWith(key)).length;
+          days.push({ label: d.toLocaleDateString('vi-VN', { weekday: 'short' }), count });
+        }
+        const maxDay = Math.max(5, ...days.map(d => d.count));
+
+        // Accuracy by 6 modes
+        const modeStats = Object.entries(MODES_META).map(([k, m]) => {
+          const logs = Store.logs.filter(l => l.mode === k);
+          const acc = logs.length ? Math.round((logs.filter(l => l.is_correct).length / logs.length) * 100) : null;
+          return { label: m.label, count: logs.length, acc };
+        });
+
+        const savedSession = PracticeEngine.hasSavedSession();
+
+        document.getElementById('app-main').innerHTML = `
+          <div class="space-y-6">
+            <!-- Hero Start Practice Card -->
+            <div class="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-sm space-y-6">
+              <div class="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <h1 class="text-2xl sm:text-3xl font-bold tracking-tight">Sẵn sàng luyện tập</h1>
+                  <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">
+                    Hôm nay: <strong class="text-slate-800 dark:text-slate-200">${todayLogs.length}/${goal} câu</strong> (${todayPct}%) ·
+                    Độ chính xác gần đây: <strong class="text-slate-800 dark:text-slate-200">${recentLogs.length ? recentAcc + '%' : '—'}</strong>
+                  </p>
+                </div>
+                <div class="w-full sm:w-48">
+                  <div class="w-full h-2.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                    <div class="h-full bg-indigo-600 dark:bg-indigo-500 rounded-full transition-all" style="width:${todayPct}%"></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Quick Mode Selector + Start CTA -->
+              <div class="flex flex-col sm:flex-row gap-3">
+                <select id="home-mode-select" onchange="App.updateSetting('practiceMode', this.value)" class="sm:w-64 px-4 py-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm font-medium focus:outline-none focus:border-indigo-500">
+                  <option value="adaptive" ${Store.settings.practiceMode === 'adaptive' ? 'selected' : ''}>Adaptive (Đủ 6 dạng bài)</option>
+                  ${Object.entries(MODES_META).map(([k, m]) => `<option value="${k}" ${Store.settings.practiceMode === k ? 'selected' : ''}>${m.label} (${m.short})</option>`).join('')}
+                </select>
+
+                ${savedSession ? `
+                  <button onclick="PracticeEngine.resumeSaved()" class="flex-1 py-3.5 px-6 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-base shadow-lg shadow-indigo-600/20 transition flex items-center justify-center gap-2">
+                    <span>Tiếp tục phiên đang học (${savedSession.index}/${savedSession.queue.length})</span>
+                    <span>→</span>
+                  </button>
+                ` : `
+                  <button onclick="PracticeEngine.startNew(null)" class="flex-1 py-3.5 px-6 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-base shadow-lg shadow-indigo-600/20 transition flex items-center justify-center gap-2">
+                    <span>Start Practice</span>
+                    <span class="text-indigo-200 text-xs font-normal">(${goal} câu)</span>
+                  </button>
+                `}
+              </div>
+
+              <!-- 4 Compact Metrics -->
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800/80">
+                <div class="p-3 rounded-2xl bg-slate-50/80 dark:bg-slate-800/40">
+                  <div class="text-xl font-bold">${total}</div>
+                  <div class="text-xs text-slate-500">Tổng từ</div>
+                </div>
+                <div class="p-3 rounded-2xl bg-slate-50/80 dark:bg-slate-800/40">
+                  <div class="text-xl font-bold text-indigo-600 dark:text-indigo-400">${learning}</div>
+                  <div class="text-xs text-slate-500">Đang học</div>
+                </div>
+                <div class="p-3 rounded-2xl bg-slate-50/80 dark:bg-slate-800/40">
+                  <div class="text-xl font-bold text-emerald-600 dark:text-emerald-400">${known}</div>
+                  <div class="text-xs text-slate-500">Đã nhớ</div>
+                </div>
+                <div class="p-3 rounded-2xl bg-slate-50/80 dark:bg-slate-800/40">
+                  <div class="text-xl font-bold text-amber-600 dark:text-amber-400">${dueCount}</div>
+                  <div class="text-xs text-slate-500">Cần ôn hôm nay</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Compact Statistics Section -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <!-- 7-Day Activity Bar Chart -->
+              <div class="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-5 space-y-4">
+                <h2 class="font-semibold text-sm">Hoạt động 7 ngày gần nhất</h2>
+                <div class="h-32 flex items-end justify-between gap-2 pt-3">
+                  ${days.map(d => {
+                    const hPct = Math.max(8, Math.round((d.count / maxDay) * 100));
+                    return `
+                      <div class="flex-1 flex flex-col items-center gap-1.5 h-full justify-end">
+                        <span class="text-[11px] font-medium text-slate-500">${d.count}</span>
+                        <div class="w-full max-w-[32px] rounded-t-lg ${d.count > 0 ? 'bg-indigo-600 dark:bg-indigo-500' : 'bg-slate-200 dark:bg-slate-800'}" style="height:${hPct}%"></div>
+                        <span class="text-[11px] text-slate-400">${d.label}</span>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+
+              <!-- Accuracy by 6 Modes -->
+              <div class="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-5 space-y-3">
+                <h2 class="font-semibold text-sm">Hiệu suất theo 6 dạng bài</h2>
+                <div class="space-y-2.5">
+                  ${modeStats.map(m => `
+                    <div class="space-y-1">
+                      <div class="flex justify-between text-xs">
+                        <span class="font-medium">${m.label} <span class="text-slate-400">(${m.count})</span></span>
+                        <span class="font-semibold">${m.acc !== null ? m.acc + '%' : '—'}</span>
+                      </div>
+                      <div class="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                        <div class="h-full bg-indigo-500 rounded-full" style="width:${m.acc || 0}%"></div>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            </div>
+
+            <!-- Weak Words Card -->
+            <div class="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-5 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 class="font-semibold text-sm">Từ yếu cần chú ý</h2>
+                  <p class="text-xs text-slate-500">Tự động phát hiện dựa trên tỷ lệ trả lời sai</p>
+                </div>
+                ${weakWords.length ? `
+                  <button onclick="PracticeEngine.startNew('weak')" class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-semibold text-xs transition">
+                    Luyện ngay nhóm từ yếu (${weakWords.length})
+                  </button>
+                ` : ''}
+              </div>
+              ${weakWords.length === 0 ? `
+                <p class="text-xs text-slate-400 py-3 text-center">Chưa có từ yếu nào. Làm thêm bài tập để hệ thống tự động theo dõi.</p>
+              ` : `
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  ${weakWords.slice(0, 6).map(w => `
+                    <div onclick="App.openWordDetail('${Utils.escapeHtml(w.item.id)}')" class="cursor-pointer p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between gap-2 transition">
+                      <div class="min-w-0">
+                        <div class="font-semibold text-sm truncate">${Utils.escapeHtml(w.item.term)}</div>
+                        <div class="text-[11px] text-slate-500 truncate">${Utils.escapeHtml(w.reason)}</div>
+                      </div>
+                      <span class="text-xs font-bold px-2 py-0.5 rounded-lg bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300 shrink-0">${w.accuracy}%</span>
+                    </div>
+                  `).join('')}
+                </div>
+              `}
+            </div>
+          </div>
+        `;
+      },
+
+      /* ===================== 2. PRACTICE (ZEN DISTRACTION-FREE UI) ===================== */
+      renderPractice() {
+        const s = PracticeEngine.session;
+        const main = document.getElementById('app-main');
+        if (!s) {
+          PracticeEngine.startNew(null);
+          return;
+        }
+
+        if (s.completed) {
+          const total = s.correct + s.wrong;
+          const acc = total ? Math.round((s.correct / total) * 100) : 0;
+          const avgSec = total ? (s.totalTimeMs / total / 1000).toFixed(1) : '0.0';
+          main.innerHTML = `
+            <div class="min-h-[80vh] flex items-center justify-center">
+              <div class="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-8 text-center space-y-6 shadow-sm">
+                <div class="w-14 h-14 mx-auto rounded-2xl bg-emerald-100 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center text-2xl font-bold">✓</div>
+                <div>
+                  <h2 class="text-2xl font-bold tracking-tight">Hoàn thành phiên học!</h2>
+                  <p class="text-sm text-slate-500 mt-1">Tiến độ đã tự động lưu.</p>
+                </div>
+                <div class="grid grid-cols-3 gap-3">
+                  <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60">
+                    <div class="text-xl font-bold text-emerald-600 dark:text-emerald-400">${acc}%</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">Chính xác</div>
+                  </div>
+                  <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60">
+                    <div class="text-xl font-bold">${s.correct}/${total}</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">Số câu đúng</div>
+                  </div>
+                  <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60">
+                    <div class="text-xl font-bold">${avgSec}s</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">TB / câu</div>
+                  </div>
+                </div>
+                <div class="flex flex-col gap-2.5 pt-2">
+                  <button onclick="PracticeEngine.startNew(null)" class="w-full py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold transition">Luyện phiên mới</button>
+                  <button onclick="App.navigate('home')" class="w-full py-3 rounded-2xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 font-semibold text-sm transition">Về trang chủ</button>
+                </div>
+              </div>
+            </div>
+          `;
+          return;
+        }
+
+        const q = PracticeEngine.currentQuestion;
+        if (!q) { PracticeEngine.loadCurrentQuestion(); return; }
+
+        const phase = PracticeEngine.phase;
+        const res = PracticeEngine.lastResult;
+        const meta = MODES_META[q.mode];
+        const currentNum = phase === 'feedback' ? s.index : s.index + 1;
+        const progressPct = Math.round((currentNum / s.queue.length) * 100);
+
+        main.innerHTML = `
+          <!-- Ultra-thin Top Progress Bar -->
+          <div class="fixed top-0 left-0 right-0 h-1 bg-slate-200/80 dark:bg-slate-800 z-40">
+            <div class="h-full bg-indigo-600 dark:bg-indigo-500 transition-all duration-300" style="width:${progressPct}%"></div>
+          </div>
+
+          <div class="min-h-[84vh] flex flex-col justify-between max-w-xl mx-auto py-2">
+            <!-- Minimal Top Meta Row -->
+            <div class="flex items-center justify-between text-xs text-slate-400">
+              <div class="flex items-center gap-2.5">
+                <span class="font-mono font-semibold text-slate-600 dark:text-slate-300">${String(currentNum).padStart(2, '0')} / ${String(s.queue.length).padStart(2, '0')}</span>
+                <span class="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 font-medium">${meta.label}</span>
+              </div>
+              <div class="flex items-center gap-3">
+                <span id="timer-text" class="font-mono font-semibold text-slate-500 dark:text-slate-400">${phase === 'feedback' ? Utils.formatTime((res?.elapsedMs || 0) / 1000) : '—'}</span>
+                <button onclick="PracticeEngine.exitSession()" title="Thoát (Esc)" class="px-2 py-1 rounded-lg hover:bg-slate-200/60 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition">Esc ✕</button>
+              </div>
+            </div>
+
+            <!-- Centered Zen Question Area -->
+            <div class="my-auto py-8 space-y-8">
+              <div class="text-center space-y-3">
+                <div class="flex items-center justify-center gap-2.5">
+                  <h2 class="text-3xl sm:text-4xl font-bold tracking-tight leading-snug ${q.mode === 'missing_letters' ? 'font-mono tracking-widest' : ''}">${Utils.escapeHtml(q.promptTitle)}</h2>
+                  ${(q.mode === 'multiple_choice' || q.mode === 'listening' || q.mode === 'collocation' || phase === 'feedback') ? `
+                    <button onclick="AudioEngine.speak('${Utils.escapeHtml(q.item.term).replace(/'/g, "\\'")}', false)" title="Nghe (Space)" class="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800/80 hover:bg-indigo-100 dark:hover:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 transition shrink-0">
+                      <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"/></svg>
+                    </button>
+                  ` : ''}
+                </div>
+                ${q.promptSub ? `<p class="text-sm sm:text-base text-slate-500 dark:text-slate-400 max-w-md mx-auto">${Utils.escapeHtml(q.promptSub)}</p>` : ''}
+              </div>
+
+              <!-- Answer Choices or Input -->
+              ${meta.type === 'choice' ? `
+                <div class="space-y-2.5">
+                  ${q.options.map((opt, idx) => {
+                    let cls = 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-indigo-400 dark:hover:border-indigo-500';
+                    if (phase === 'feedback') {
+                      if (opt.isCorrect) cls = 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-500 text-emerald-900 dark:text-emerald-200';
+                      else if (res.selectedIdx === idx) cls = 'bg-rose-50 dark:bg-rose-500/15 border-rose-500 text-rose-900 dark:text-rose-200';
+                      else cls = 'bg-white/50 dark:bg-slate-900/40 border-slate-200/50 dark:border-slate-800/50 opacity-45';
+                    }
+                    return `
+                      <button ${phase === 'feedback' ? 'disabled' : ''} onclick="PracticeEngine.submitChoice(${idx})" class="w-full text-left px-4 py-4 rounded-2xl border-2 transition flex items-center gap-3.5 ${cls}">
+                        <span class="w-7 h-7 shrink-0 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-xs font-mono font-bold text-slate-500 dark:text-slate-400">${idx + 1}</span>
+                        <span class="text-sm sm:text-base font-medium">${Utils.escapeHtml(opt.text)}</span>
+                      </button>
+                    `;
+                  }).join('')}
+                </div>
+              ` : `
+                <div class="space-y-3">
+                  ${q.mode === 'listening' && phase === 'answering' ? `
+                    <div class="flex justify-center gap-2">
+                      <button onclick="AudioEngine.speak('${Utils.escapeHtml(q.item.term).replace(/'/g, "\\'")}', false)" class="px-4 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-xs font-semibold">▶ Nghe (Space)</button>
+                      <button onclick="AudioEngine.speak('${Utils.escapeHtml(q.item.term).replace(/'/g, "\\'")}', true)" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-semibold">🐢 Chậm (Shift+Space)</button>
+                    </div>
+                  ` : ''}
+                  <input id="practice-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                    ${phase === 'feedback' ? `disabled value="${Utils.escapeHtml(res.userAnswer)}"` : 'placeholder="Gõ đáp án rồi nhấn Enter..."'}
+                    class="w-full px-5 py-4 rounded-2xl text-center text-xl font-semibold border-2 bg-white dark:bg-slate-900 focus:outline-none transition ${
+                      phase === 'feedback'
+                        ? (res.isCorrect ? 'border-emerald-500 text-emerald-700 dark:text-emerald-300 bg-emerald-50/50 dark:bg-emerald-500/10' : 'border-rose-500 text-rose-700 dark:text-rose-300 bg-rose-50/50 dark:bg-rose-500/10')
+                        : 'border-slate-200 dark:border-slate-700 focus:border-indigo-500'
+                    }" />
+                  ${phase === 'answering' ? `
+                    <div class="flex items-center justify-between pt-1">
+                      <button onclick="PracticeEngine.giveUp()" class="text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 font-medium">Không nhớ</button>
+                      <button onclick="PracticeEngine.submitTextInput()" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition">Kiểm tra (Enter)</button>
+                    </div>
+                  ` : ''}
+                </div>
+              `}
+
+              <!-- Crisp Feedback Card -->
+              ${phase === 'feedback' ? `
+                <div class="rounded-2xl p-5 border ${
+                  res.isCorrect
+                    ? 'bg-emerald-50/80 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/30'
+                    : 'bg-rose-50/80 dark:bg-rose-500/10 border-rose-200 dark:border-rose-500/30'
+                } space-y-3">
+                  <div class="flex items-center justify-between">
+                    <span class="font-bold text-sm ${res.isCorrect ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700 dark:text-rose-300'}">
+                      ${res.isCorrect ? '✓ Chính xác' : res.isTimeout ? '⏱ Hết giờ' : '✕ Chưa chính xác'}
+                    </span>
+                    <button onclick="PracticeEngine.nextQuestion()" class="px-4 py-1.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold hover:opacity-90 transition">Tiếp theo (Enter) →</button>
+                  </div>
+                  <div class="text-sm space-y-1">
+                    <div>
+                      <strong class="text-slate-900 dark:text-white">${Utils.escapeHtml(q.item.term)}</strong>
+                      ${q.item.ipa ? `<span class="text-slate-500 font-mono text-xs ml-1.5">${Utils.escapeHtml(q.item.ipa)}</span>` : ''}
+                      <span class="text-slate-400 mx-1.5">·</span>
+                      <span class="text-slate-700 dark:text-slate-300">${Utils.escapeHtml(q.item.meanings_vi.join(', '))}</span>
+                    </div>
+                    ${q.item.examples?.[0]?.en ? `<p class="text-xs italic text-slate-500 dark:text-slate-400">"${Utils.escapeHtml(q.item.examples[0].en)}"</p>` : ''}
+                  </div>
+                </div>
+              ` : ''}
+            </div>
+
+            <!-- Subtle Keyboard Footer -->
+            <div class="text-center text-[11px] text-slate-400">
+              ${meta.type === 'choice' ? 'Phím 1–4 chọn ngay · ' : ''}Enter tiếp tục · Space nghe · Shift+Space nghe chậm
+            </div>
+          </div>
+        `;
+      },
+
+      /* ===================== 3. VOCABULARY (MINE / COMMUNITY / AI) ===================== */
+      async renderVocab() {
+        const sub = this.vocabSubTab;
+        const main = document.getElementById('app-main');
+
+        const tabsHtml = `
+          <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+            <div class="inline-flex bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl">
+              <button onclick="App.setVocabTab('mine')" class="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition ${sub === 'mine' ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm' : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'}">Kho của tôi (${Store.items.length})</button>
+              <button onclick="App.setVocabTab('community')" class="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition ${sub === 'community' ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm' : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'}">Kho chung (Cộng đồng)</button>
+              <button onclick="App.setVocabTab('ai')" class="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition ${sub === 'ai' ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm' : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'}">✨ Thêm bằng AI</button>
+            </div>
+            ${sub === 'mine' ? `
+              <div class="flex items-center gap-2">
+                <button onclick="App.openShareModal()" class="px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 text-xs font-semibold transition">Chia sẻ lên Kho chung</button>
+                <button onclick="App.openAddWordModal()" class="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition">+ Thêm thủ công</button>
+              </div>
+            ` : ''}
+          </div>
+        `;
+
+        if (sub === 'mine') {
+          const f = this.bankFilter;
+          const q = f.query.trim().toLowerCase();
+          const filtered = Store.items.filter(item => {
+            const p = Store.getProgress(item.id);
+            if (f.status !== 'all' && p.status !== f.status) return false;
+            if (f.pos !== 'all' && (item.pos || '').toLowerCase() !== f.pos) return false;
+            if (q) {
+              const hay = [item.term, ...(item.meanings_vi || []), item.definition_en || '', ...(item.collocations || [])].join(' ').toLowerCase();
+              if (!hay.includes(q)) return false;
+            }
+            return true;
+          });
+
+          main.innerHTML = `
+            <div>
+              ${tabsHtml}
+              <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 bg-white dark:bg-slate-900 p-3 rounded-2xl border border-slate-200 dark:border-slate-800 mb-4">
+                <input id="bank-search" type="text" value="${Utils.escapeHtml(f.query)}" oninput="App.updateBankFilter('query', this.value)" placeholder="Tìm từ tiếng Anh, nghĩa tiếng Việt..." class="sm:col-span-6 px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm focus:outline-none focus:border-indigo-500" />
+                <select onchange="App.updateBankFilter('status', this.value)" class="sm:col-span-3 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm">
+                  <option value="all" ${f.status === 'all' ? 'selected' : ''}>Mọi trạng thái</option>
+                  <option value="new" ${f.status === 'new' ? 'selected' : ''}>New</option>
+                  <option value="learning" ${f.status === 'learning' ? 'selected' : ''}>Learning</option>
+                  <option value="known" ${f.status === 'known' ? 'selected' : ''}>Known</option>
+                </select>
+                <select onchange="App.updateBankFilter('pos', this.value)" class="sm:col-span-3 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm">
+                  <option value="all" ${f.pos === 'all' ? 'selected' : ''}>Mọi loại từ</option>
+                  <option value="verb" ${f.pos === 'verb' ? 'selected' : ''}>Verb</option>
+                  <option value="noun" ${f.pos === 'noun' ? 'selected' : ''}>Noun</option>
+                  <option value="adjective" ${f.pos === 'adjective' ? 'selected' : ''}>Adjective</option>
+                  <option value="idiom" ${f.pos === 'idiom' ? 'selected' : ''}>Idiom / Phrase</option>
+                </select>
+              </div>
+
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                ${filtered.length === 0 ? `
+                  <div class="md:col-span-2 text-center py-12 text-slate-400 text-sm bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800">Không tìm thấy từ vựng phù hợp.</div>
+                ` : filtered.map(item => {
+                  const p = Store.getProgress(item.id);
+                  const stColors = {
+                    new: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400',
+                    learning: 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300',
+                    known: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300',
+                  };
+                  return `
+                    <div onclick="App.openWordDetail('${Utils.escapeHtml(item.id)}')" class="cursor-pointer bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-400 rounded-2xl p-4 transition flex flex-col justify-between gap-3">
+                      <div class="flex items-start justify-between gap-2">
+                        <div>
+                          <div class="flex items-center gap-2 flex-wrap">
+                            <span class="font-bold text-base">${Utils.escapeHtml(item.term)}</span>
+                            ${item.ipa ? `<span class="text-xs text-slate-400 font-mono">${Utils.escapeHtml(item.ipa)}</span>` : ''}
+                            ${item.pos ? `<span class="text-[11px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500">${Utils.escapeHtml(item.pos)}</span>` : ''}
+                          </div>
+                          <p class="text-sm text-slate-600 dark:text-slate-300 mt-1">${Utils.escapeHtml(item.meanings_vi.join(', '))}</p>
+                        </div>
+                        <button onclick="event.stopPropagation(); AudioEngine.speak('${Utils.escapeHtml(item.term).replace(/'/g, "\\'")}', false)" class="p-2 rounded-xl bg-slate-50 dark:bg-slate-800 hover:bg-indigo-100 text-indigo-600 dark:text-indigo-400 shrink-0" title="Nghe phát âm">🔊</button>
+                      </div>
+                      <div class="flex items-center justify-between text-xs pt-2 border-t border-slate-100 dark:border-slate-800/80">
+                        <span class="px-2 py-0.5 rounded-md font-medium capitalize ${stColors[p.status]}">${p.status}</span>
+                        <span class="text-slate-400">Mastery ${p.mastery}%</span>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          `;
+        } else if (sub === 'community') {
+          main.innerHTML = `${tabsHtml}<div class="py-12 text-center text-sm text-slate-400">Đang tải Kho chung...</div>`;
+          const packs = await Store.fetchCommunityPacks(false);
+          if (this.currentView !== 'vocab' || this.vocabSubTab !== 'community') return;
+          main.innerHTML = `
+            <div>
+              ${tabsHtml}
+              <div class="flex items-center justify-end mb-4">
+                <button onclick="App.refreshCommunity()" class="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-semibold hover:bg-slate-200 dark:hover:bg-slate-700">↻ Làm mới</button>
+              </div>
+              ${packs.length === 0 ? `
+                <div class="text-center py-12 text-slate-400 text-sm bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800">
+                  Chưa có bộ từ nào được chia sẻ lên Kho chung.
+                </div>
+              ` : `
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  ${packs.map((pack, idx) => `
+                    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex flex-col justify-between gap-4">
+                      <div class="space-y-2">
+                        <div class="flex items-start justify-between gap-2">
+                          <h3 class="font-bold text-base">${Utils.escapeHtml(pack.title)}</h3>
+                          <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 shrink-0">${pack.items.length} từ</span>
+                        </div>
+                        ${pack.source ? `<div class="text-xs text-slate-400">${Utils.escapeHtml(pack.source)}</div>` : ''}
+                        <div class="flex flex-wrap gap-1.5 pt-1">
+                          ${pack.items.slice(0, 5).map(it => `<span class="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-xs">${Utils.escapeHtml(it.term)}</span>`).join('')}
+                          ${pack.items.length > 5 ? `<span class="text-xs text-slate-400">+${pack.items.length - 5}</span>` : ''}
+                        </div>
+                      </div>
+                      <div class="flex gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                        <button onclick="App.previewCommunityPack(${idx})" class="flex-1 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold transition">Xem</button>
+                        <button onclick="App.cloneCommunityPack(${idx})" class="flex-1 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition">+ Thêm vào kho</button>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+              `}
+            </div>
+          `;
+        } else if (sub === 'ai') {
+          const provider = Store.aiProvider || 'pool_gemini';
+          const poolSt = GeminiPool.getPoolStatus();
+          const needsPrivateKey =
+            (provider === 'private_deepinfra' && !Store.deepInfraKey) ||
+            (provider === 'private_gemini' && !Store.geminiPrivateKey);
+          const poolExhausted = provider === 'pool_gemini' && poolSt.status === 'busy';
+          const providerLabel = provider === 'pool_gemini'
+            ? `Pool Gemini miễn phí · ${Store.geminiModel}`
+            : provider === 'private_deepinfra'
+              ? `DeepInfra riêng · ${Store.deepInfraModel}`
+              : `Gemini riêng · ${Store.geminiModel}`;
+
+          main.innerHTML = `
+            <div>
+              ${tabsHtml}
+              <div class="max-w-2xl mx-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4">
+                <div class="flex items-center justify-between flex-wrap gap-2">
+                  <div class="inline-flex bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs">
+                    <button onclick="App.setAIMode('words')" class="px-3 py-1.5 rounded-lg font-semibold ${this.aiMode === 'words' ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm' : 'text-slate-500'}">Từ danh sách từ</button>
+                    <button onclick="App.setAIMode('passage')" class="px-3 py-1.5 rounded-lg font-semibold ${this.aiMode === 'passage' ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm' : 'text-slate-500'}">Trích xuất đoạn văn IELTS</button>
+                  </div>
+                  <button onclick="App.navigate('settings')" title="Đổi nguồn AI hoặc hiến key" class="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-indigo-600 transition">${Utils.escapeHtml(providerLabel)}</button>
+                </div>
+
+                ${needsPrivateKey ? `
+                  <div class="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-xs text-amber-800 dark:text-amber-300 flex items-center justify-between gap-2 flex-wrap">
+                    <span>Bạn đang chọn chế độ API riêng nhưng chưa nhập API Key.</span>
+                    <div class="flex gap-2">
+                      <button onclick="App.switchAIProvider('pool_gemini'); App.renderVocab();" class="px-3 py-1 rounded-lg bg-emerald-600 text-white font-semibold">Dùng Pool miễn phí</button>
+                      <button onclick="App.navigate('settings')" class="px-3 py-1 rounded-lg bg-amber-500 text-slate-950 font-semibold">Nhập key</button>
+                    </div>
+                  </div>
+                ` : poolExhausted ? `
+                  <div class="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-xs text-rose-800 dark:text-rose-300 flex items-center justify-between gap-2 flex-wrap">
+                    <span>${Utils.escapeHtml(GeminiPool.buildExhaustedMessage())}</span>
+                    <button onclick="App.navigate('settings')" class="px-3 py-1 rounded-lg bg-rose-600 text-white font-semibold shrink-0">Hiến key / API riêng</button>
+                  </div>
+                ` : ''}
+
+                <input id="ai-set-title" type="text" value="${this.aiMode === 'words' ? 'AI Vocabulary List' : 'IELTS Reading Extracted'}" placeholder="Tên bộ từ vựng" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm" />
+
+                ${this.aiMode === 'words' ? `
+                  <textarea id="ai-input-text" rows="6" placeholder="Dán 1 hoặc nhiều từ/cụm từ tiếng Anh (mỗi dòng 1 từ hoặc cách nhau bằng dấu phẩy)&#10;Ví dụ:&#10;relinquish&#10;mitigate&#10;bear the brunt of" class="w-full p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm focus:outline-none focus:border-indigo-500"></textarea>
+                ` : `
+                  <textarea id="ai-input-text" rows="7" placeholder="Dán đoạn văn IELTS Reading vào đây. AI sẽ trích xuất 10–18 từ vựng học thuật B2–C2 kèm IPA, nghĩa tiếng Việt, collocations và ví dụ song ngữ..." class="w-full p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm focus:outline-none focus:border-indigo-500"></textarea>
+                `}
+
+                <button id="ai-run-btn" onclick="App.runAIExtraction()" class="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm transition">
+                  ✨ ${this.aiMode === 'words' ? 'Tạo đầy đủ dữ liệu từ vựng' : 'Trích xuất từ vựng từ đoạn văn'}
+                </button>
+
+                <div id="ai-preview-box" class="hidden rounded-2xl border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/70 dark:bg-emerald-500/10 p-4 space-y-3"></div>
+              </div>
+            </div>
+          `;
+        }
+      },
+
+      setVocabTab(tab) {
+        this.vocabSubTab = tab;
+        this.renderVocab();
+      },
+
+      setAIMode(mode) {
+        this.aiMode = mode;
+        this.pendingAIItems = null;
+        this.renderVocab();
+      },
+
+      updateBankFilter(key, val) {
+        const searchEl = document.getElementById('bank-search');
+        const selStart = searchEl ? searchEl.selectionStart : null;
+        const selEnd = searchEl ? searchEl.selectionEnd : null;
+        this.bankFilter[key] = val;
+        this.renderVocab();
+        if (key === 'query') {
+          const nextSearch = document.getElementById('bank-search');
+          if (nextSearch) {
+            nextSearch.focus();
+            if (selStart !== null && selEnd !== null) {
+              try { nextSearch.setSelectionRange(selStart, selEnd); } catch (e) {}
+            }
+          }
+        }
+      },
+
+      async refreshCommunity() {
+        Store.communityLoaded = false;
+        await Store.fetchCommunityPacks(true);
+        if (this.currentView === 'vocab' && this.vocabSubTab === 'community') {
+          this.renderVocab();
+        }
+      },
+
+      previewCommunityPack(idx) {
+        const pack = Store.communityPacks[idx];
+        if (!pack) return;
+        this.openModal(`
+          <div class="p-5 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3">
+            <div>
+              <h2 class="font-bold text-base">${Utils.escapeHtml(pack.title)}</h2>
+              <p class="text-xs text-slate-400 mt-0.5">${pack.items.length} từ${pack.source ? ' · ' + Utils.escapeHtml(pack.source) : ''}</p>
+            </div>
+            <button onclick="App.closeModal()" class="text-slate-400 hover:text-slate-600">✕</button>
+          </div>
+          <div class="p-5 overflow-y-auto max-h-[60vh] space-y-2 text-sm">
+            ${pack.items.map(it => `
+              <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 flex items-start justify-between gap-2">
+                <div>
+                  <div class="font-semibold">${Utils.escapeHtml(it.term)} <span class="text-xs font-mono font-normal text-slate-400">${Utils.escapeHtml(it.ipa || '')}</span></div>
+                  <div class="text-xs text-slate-600 dark:text-slate-300 mt-0.5">${Utils.escapeHtml((it.meanings_vi || []).join(', '))}</div>
+                </div>
+                <button onclick="AudioEngine.speak('${Utils.escapeHtml(it.term).replace(/'/g, "\\'")}', false)" class="p-1.5 rounded-lg bg-white dark:bg-slate-900 text-xs shrink-0" title="Nghe phát âm">🔊</button>
+              </div>
+            `).join('')}
+          </div>
+          <div class="p-4 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2">
+            <button onclick="App.closeModal()" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold">Đóng</button>
+            <button onclick="App.cloneCommunityPack(${idx}); App.closeModal();" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">+ Thêm vào kho của tôi</button>
+          </div>
+        `);
+      },
+
+      async cloneCommunityPack(idx) {
+        const pack = Store.communityPacks[idx];
+        if (!pack || !pack.items?.length) return;
+        const res = await Store.addBatchItems(pack.items, pack.title, pack.source || 'Community');
+        if (res.added > 0) {
+          Utils.toast(`Đã thêm +${res.added} từ mới vào kho của bạn (bỏ qua ${res.skipped} từ trùng).`, 'success');
+          this.setVocabTab('mine');
+        } else {
+          Utils.toast('Tất cả các từ trong bộ này đã có sẵn trong kho của bạn.', 'info');
+        }
+      },
+
+      async runAIExtraction() {
+        const raw = document.getElementById('ai-input-text')?.value.trim();
+        const title = document.getElementById('ai-set-title')?.value.trim() || 'AI Set';
+        if (!raw) return Utils.toast('Vui lòng nhập nội dung trước khi chạy AI.', 'warning');
+
+        const btn = document.getElementById('ai-run-btn');
+        const box = document.getElementById('ai-preview-box');
+        btn.disabled = true;
+        btn.textContent = 'Đang xử lý bằng AI...';
+        try {
+          const { parsed: data, usageText, fromCache } = this.aiMode === 'words'
+            ? await AIService.generateFromWordList(raw)
+            : await AIService.extractFromPassage(raw);
+          if (!Array.isArray(data.items) || !data.items.length) {
+            throw new Error('AI không trả về từ vựng nào.');
+          }
+          this.pendingAIItems = data.items;
+          this.pendingAITitle = title;
+          const badgeTxt = fromCache ? 'Từ bộ nhớ đệm (0 quota)' : usageText;
+          box.innerHTML = `
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <strong class="text-xs text-emerald-800 dark:text-emerald-300">✓ Đã tạo xong ${data.items.length} từ vựng</strong>
+                ${badgeTxt ? `<span class="ml-2 text-[11px] font-mono text-emerald-700/80 dark:text-emerald-400/80">(${Utils.escapeHtml(badgeTxt)})</span>` : ''}
+              </div>
+              <button onclick="App.savePendingAIItems()" class="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold">Lưu vào kho của tôi</button>
+            </div>
+            <div class="max-h-56 overflow-y-auto space-y-1.5 text-xs">
+              ${data.items.map(it => `
+                <div class="p-2 rounded-lg bg-white/80 dark:bg-slate-900/60">
+                  <strong>${Utils.escapeHtml(it.term)}</strong> <span class="font-mono text-slate-400">${Utils.escapeHtml(it.ipa || '')}</span> — ${Utils.escapeHtml((it.meanings_vi || []).join(', '))}
+                </div>
+              `).join('')}
+            </div>
+          `;
+          box.classList.remove('hidden');
+          if (badgeTxt) Utils.toast(`Hoàn tất (${badgeTxt})`, 'success');
+        } catch (err) {
+          Utils.toast(err.message, 'error');
+        } finally {
+          btn.disabled = false;
+          btn.textContent = this.aiMode === 'words' ? '✨ Tạo đầy đủ dữ liệu từ vựng' : '✨ Trích xuất từ vựng từ đoạn văn';
+        }
+      },
+
+      async savePendingAIItems() {
+        if (!this.pendingAIItems?.length) return;
+        const src = Store.aiProvider === 'private_deepinfra' ? 'DeepInfra AI' : 'Gemini AI';
+        const res = await Store.addBatchItems(this.pendingAIItems, this.pendingAITitle, src);
+        this.pendingAIItems = null;
+        Utils.toast(`Đã lưu +${res.added} từ mới (bỏ qua ${res.skipped} từ trùng).`, 'success');
+        this.setVocabTab('mine');
+      },
+
+      /* ===================== 4. SETTINGS VIEW ===================== */
+      renderSettings() {
+        const st = Store.settings;
+        const uname = Store.getUsername();
+        const provider = Store.aiProvider || 'pool_gemini';
+        const pool = GeminiPool.getPoolStatus();
+
+        const poolStatusBadge = (st) => {
+          if (st.status === 'busy') return `<span class="px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 font-medium">Tạm bận</span>`;
+          if (st.status === 'error') return `<span class="px-2 py-0.5 rounded-md bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 font-medium">Cần kiểm tra</span>`;
+          return `<span class="px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-medium">Sẵn sàng</span>`;
+        };
+
+        document.getElementById('app-main').innerHTML = `
+          <div class="max-w-2xl mx-auto space-y-5">
+            <h1 class="text-2xl font-bold tracking-tight">Settings</h1>
+
+            <!-- Account (Username + Password) -->
+            <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4">
+              <h2 class="font-semibold text-sm">Tài khoản & Đồng bộ</h2>
+
+              ${Store.user ? `
+                <div class="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 flex flex-wrap items-center justify-between gap-3">
+                  <div class="text-xs">
+                    <div class="font-bold text-emerald-800 dark:text-emerald-300">@${Utils.escapeHtml(uname)}</div>
+                    ${Store.syncErrorMsg ? `<div class="text-amber-700 dark:text-amber-300 mt-1">${Utils.escapeHtml(Store.syncErrorMsg)}</div>` : ''}
+                  </div>
+                  <div class="flex gap-2">
+                    <button onclick="Store.syncWithSupabase(false)" class="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold">Sync Now</button>
+                    <button onclick="App.supabaseSignOut()" class="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold">Đăng xuất</button>
+                  </div>
+                </div>
+              ` : `
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input id="auth-username" type="text" placeholder="Username" class="px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm" />
+                  <input id="auth-pass" type="password" placeholder="Password" class="px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm" />
+                </div>
+                <div class="flex flex-wrap gap-2">
+                  <button onclick="App.supabaseAuth('signin')" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">Đăng nhập</button>
+                  <button onclick="App.supabaseAuth('signup')" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold">Đăng ký</button>
+                </div>
+              `}
+            </div>
+
+            <!-- AI Config (Shared Free Gemini Pool + Private APIs) -->
+            <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <h2 class="font-semibold text-sm">Nguồn AI tạo từ vựng</h2>
+                <span class="text-[11px] font-mono text-slate-400">
+                  ${provider === 'pool_gemini' ? 'Pool chung (Supabase)' : 'API riêng'}
+                </span>
+              </div>
+
+              <!-- Provider Selector -->
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                <button onclick="App.switchAIProvider('pool_gemini')" class="p-3 rounded-xl border text-left transition ${provider === 'pool_gemini' ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 font-semibold' : 'border-slate-200 dark:border-slate-800 hover:border-slate-300'}">
+                  <div>Pool Gemini Free</div>
+                  <div class="text-[11px] opacity-75 font-normal mt-0.5">Miễn phí · dùng chung</div>
+                </button>
+                <button onclick="App.switchAIProvider('private_gemini')" class="p-3 rounded-xl border text-left transition ${provider === 'private_gemini' ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 font-semibold' : 'border-slate-200 dark:border-slate-800 hover:border-slate-300'}">
+                  <div>Gemini API riêng</div>
+                  <div class="text-[11px] opacity-75 font-normal mt-0.5">Key cá nhân</div>
+                </button>
+                <button onclick="App.switchAIProvider('private_deepinfra')" class="p-3 rounded-xl border text-left transition ${provider === 'private_deepinfra' ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 font-semibold' : 'border-slate-200 dark:border-slate-800 hover:border-slate-300'}">
+                  <div>DeepInfra API riêng</div>
+                  <div class="text-[11px] opacity-75 font-normal mt-0.5">DeepSeek / Custom</div>
+                </button>
+              </div>
+
+              ${provider === 'pool_gemini' ? `
+                <div class="space-y-3 pt-1">
+                  <div class="flex items-center justify-between gap-2 flex-wrap text-xs">
+                    <label class="flex items-center gap-2">
+                      <span class="text-slate-500">Model:</span>
+                      <select id="gemini-model-select" onchange="App.saveGeminiModelUI(this.value)" class="px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-xs">
+                        ${CONFIG.GEMINI_MODELS.map(m => `<option value="${m}" ${Store.geminiModel === m ? 'selected' : ''}>${m}</option>`).join('')}
+                      </select>
+                    </label>
+                    <button onclick="App.resetPoolHealthUI()" class="text-slate-400 hover:text-indigo-600 transition">Làm mới trạng thái pool</button>
+                  </div>
+
+                  <!-- Secure Server-Side Pool Status Card -->
+                  <div class="rounded-xl border border-slate-200/80 dark:border-slate-800 p-3.5 text-xs space-y-1.5">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="font-medium text-slate-700 dark:text-slate-200">Bảo mật qua Supabase Edge Function</span>
+                      ${poolStatusBadge(pool)}
+                    </div>
+                    <p class="text-[11px] text-slate-500 dark:text-slate-400">
+                      Toàn bộ API key trong Pool được giữ kín trên server và tự động xoay vòng khi hết quota ngày hoặc giới hạn phút.
+                    </p>
+                    ${pool.lastError ? `<div class="text-[11px] text-rose-600 dark:text-rose-400 pt-1">${Utils.escapeHtml(pool.lastError)}</div>` : ''}
+                  </div>
+
+                  <!-- Donate Gemini Free Key -->
+                  <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/40 space-y-2">
+                    <div class="text-xs font-semibold">Hiến API key Gemini Free vào Pool chung</div>
+                    <div class="flex flex-col sm:flex-row gap-2">
+                      <input id="donate-gemini-key" type="password" placeholder="Dán key Gemini miễn phí để đóng góp..." class="flex-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs" />
+                      <button id="donate-key-btn" onclick="App.donateGeminiKeyUI()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shrink-0 transition">Kiểm tra & Hiến key</button>
+                    </div>
+                  </div>
+                </div>
+              ` : provider === 'private_gemini' ? `
+                <div class="space-y-3 pt-1">
+                  <input id="gemini-private-key-input" type="password" value="${Utils.escapeHtml(Store.geminiPrivateKey)}" placeholder="Gemini API Key cá nhân" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm" />
+                  <input id="gemini-private-model-input" type="text" value="${Utils.escapeHtml(Store.geminiModel)}" placeholder="Model (vd: gemini-3.8-flash)" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm font-mono" />
+                </div>
+              ` : `
+                <div class="space-y-3 pt-1">
+                  <input id="deepinfra-key-input" type="password" value="${Utils.escapeHtml(Store.deepInfraKey)}" placeholder="DeepInfra API Key" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm" />
+                  <input id="deepinfra-model-input" type="text" value="${Utils.escapeHtml(Store.deepInfraModel)}" placeholder="Model (vd: deepseek-ai/DeepSeek-V4-Flash)" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm font-mono" />
+                </div>
+              `}
+
+              <div class="flex flex-wrap items-center gap-2 pt-1">
+                ${provider !== 'pool_gemini' ? `<button onclick="App.savePrivateAIConfigUI()" class="px-4 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold">Lưu cấu hình</button>` : ''}
+                <button id="test-ai-btn" onclick="App.testAIConnection()" class="px-4 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-xs font-semibold hover:bg-indigo-100 transition">Kiểm tra kết nối</button>
+                <span id="ai-usage-badge" class="text-[11px] font-mono text-slate-500 ml-auto">${Utils.escapeHtml(Store.lastAIUsage || '')}</span>
+              </div>
+            </div>
+
+            <!-- Preferences -->
+            <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4">
+              <h2 class="font-semibold text-sm">Luyện tập & Giao diện</h2>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                <label class="space-y-1">
+                  <span class="text-xs text-slate-500">Chế độ Timer</span>
+                  <select onchange="App.updateSetting('timerPreset', this.value)" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                    <option value="relaxed" ${st.timerPreset === 'relaxed' ? 'selected' : ''}>Relaxed (Không giới hạn)</option>
+                    <option value="normal" ${st.timerPreset === 'normal' ? 'selected' : ''}>Normal (30s)</option>
+                    <option value="fast" ${st.timerPreset === 'fast' ? 'selected' : ''}>Fast (15s)</option>
+                  </select>
+                </label>
+                <label class="space-y-1">
+                  <span class="text-xs text-slate-500">Số câu mỗi phiên</span>
+                  <select onchange="App.updateSetting('questionsPerSession', Number(this.value))" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                    ${[10, 20, 30].map(n => `<option value="${n}" ${st.questionsPerSession === n ? 'selected' : ''}>${n} câu</option>`).join('')}
+                  </select>
+                </label>
+              </div>
+              <div class="flex flex-wrap gap-5 text-sm">
+                <label class="inline-flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" ${st.autoPlayAudio ? 'checked' : ''} onchange="App.updateSetting('autoPlayAudio', this.checked)" class="rounded text-indigo-600" />
+                  <span>Tự động phát âm</span>
+                </label>
+                <label class="inline-flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" ${st.soundEffects ? 'checked' : ''} onchange="App.updateSetting('soundEffects', this.checked)" class="rounded text-indigo-600" />
+                  <span>Âm thanh phản hồi</span>
+                </label>
+              </div>
+            </div>
+          </div>
+        `;
+      },
+
+      updateSetting(key, val) {
+        Store.settings[key] = val;
+        Store.saveSettings();
+        Utils.toast('Đã lưu cài đặt.', 'success');
+      },
+
+      switchAIProvider(provider) {
+        Store.saveAIConfig({ provider });
+        if (this.currentView === 'settings') this.renderSettings();
+      },
+
+      saveGeminiModelUI(model) {
+        Store.saveAIConfig({ geminiModel: model });
+        Utils.toast(`Đã chuyển sang model ${model}.`, 'success');
+      },
+
+      savePrivateAIConfigUI() {
+        if (Store.aiProvider === 'private_deepinfra') {
+          const keyEl = document.getElementById('deepinfra-key-input');
+          const modelEl = document.getElementById('deepinfra-model-input');
+          Store.saveAIConfig({ deepInfraKey: keyEl?.value, deepInfraModel: modelEl?.value });
+          if (keyEl) keyEl.value = Store.deepInfraKey;
+          if (modelEl) modelEl.value = Store.deepInfraModel;
+          Utils.toast('Đã lưu cấu hình DeepInfra.', 'success');
+        } else if (Store.aiProvider === 'private_gemini') {
+          const keyEl = document.getElementById('gemini-private-key-input');
+          const modelEl = document.getElementById('gemini-private-model-input');
+          Store.saveAIConfig({ geminiPrivateKey: keyEl?.value, geminiModel: modelEl?.value });
+          if (keyEl) keyEl.value = Store.geminiPrivateKey;
+          if (modelEl) modelEl.value = Store.geminiModel;
+          Utils.toast('Đã lưu cấu hình Gemini riêng.', 'success');
+        }
+      },
+
+      resetPoolHealthUI() {
+        GeminiPool.resetLocalHealth();
+        Utils.toast('Đã làm mới trạng thái Pool Gemini.', 'info');
+        this.renderSettings();
+      },
+
+      async donateGeminiKeyUI() {
+        const inp = document.getElementById('donate-gemini-key');
+        const btn = document.getElementById('donate-key-btn');
+        const raw = inp?.value.trim();
+        if (!raw) return Utils.toast('Hãy dán API key Gemini miễn phí trước.', 'warning');
+        if (btn) { btn.disabled = true; btn.textContent = 'Đang kiểm tra...'; }
+        try {
+          const res = await GeminiPool.donateKey(raw);
+          if (inp) inp.value = '';
+          Utils.toast(res.message || `Cảm ơn! Đã thêm ${res.masked} vào Pool chung.`, 'success');
+          this.renderSettings();
+        } catch (err) {
+          Utils.toast(err.message, 'error');
+        } finally {
+          if (btn) { btn.disabled = false; btn.textContent = 'Kiểm tra & Hiến key'; }
+        }
+      },
+
+      async testAIConnection() {
+        if (Store.aiProvider !== 'pool_gemini') this.savePrivateAIConfigUI();
+        const btn = document.getElementById('test-ai-btn');
+        const badge = document.getElementById('ai-usage-badge');
+        if (btn) { btn.disabled = true; btn.textContent = 'Đang kiểm tra...'; }
+        try {
+          const { usageText } = await AIService.testConnection();
+          if (badge) badge.textContent = usageText || 'OK';
+          Utils.toast(`Kết nối AI thành công!${usageText ? ' (' + usageText + ')' : ''}`, 'success');
+          if (Store.aiProvider === 'pool_gemini') this.renderSettings();
+        } catch (err) {
+          Utils.toast(err.message, 'error');
+          if (Store.aiProvider === 'pool_gemini') this.renderSettings();
+        } finally {
+          if (btn) { btn.disabled = false; btn.textContent = 'Kiểm tra kết nối'; }
+        }
+      },
+
+      async supabaseAuth(mode) {
+        if (!Store.supabase) return Utils.toast('Supabase client chưa sẵn sàng.', 'error');
+        const rawUser = document.getElementById('auth-username')?.value.trim();
+        const password = document.getElementById('auth-pass')?.value;
+        const email = Utils.usernameToEmail(rawUser);
+        if (!email || !password || password.length < 6) {
+          return Utils.toast('Nhập Username hợp lệ và Password tối thiểu 6 ký tự.', 'warning');
+        }
+        try {
+          const res = mode === 'signup'
+            ? await Store.supabase.auth.signUp({ email, password, options: { data: { username: rawUser } } })
+            : await Store.supabase.auth.signInWithPassword({ email, password });
+          if (res.error) throw res.error;
+          if (res.data?.user) {
+            Store.user = res.data.user;
+            Utils.toast(mode === 'signup' ? 'Đăng ký thành công!' : 'Đăng nhập thành công!', 'success');
+            await Store.syncWithSupabase(false);
+            this.renderSettings();
+          }
+        } catch (err) {
+          Utils.toast(`Lỗi: ${err.message}`, 'error');
+        }
+      },
+
+      async supabaseSignOut() {
+        if (Store.supabase) await Store.supabase.auth.signOut();
+        Store.user = null;
+        Store.syncStatus = 'local';
+        Store.updateSyncBadge();
+        Utils.toast('Đã đăng xuất.', 'info');
+        this.renderSettings();
+      },
+
+      /* ===================== MODALS ===================== */
+      openModal(html) {
+        document.getElementById('modal-panel').innerHTML = html;
+        document.getElementById('modal-backdrop').classList.remove('hidden');
+      },
+      closeModal() {
+        document.getElementById('modal-backdrop').classList.add('hidden');
+      },
+
+      openShareModal() {
+        if (!Store.user) {
+          Utils.toast('Vui lòng đăng nhập trong mục Settings để chia sẻ lên Kho chung.', 'warning');
+          this.navigate('settings');
+          return;
+        }
+        this.openModal(`
+          <div class="p-5 border-b border-slate-200 dark:border-slate-800 flex justify-between items-center">
+            <h2 class="font-bold text-base">Chia sẻ bộ từ lên Kho chung</h2>
+            <button onclick="App.closeModal()" class="text-slate-400 hover:text-slate-600">✕</button>
+          </div>
+          <div class="p-5 space-y-4 overflow-y-auto text-sm">
+            <input id="share-title" type="text" value="Bộ từ của @${Utils.escapeHtml(Store.getUsername())}" placeholder="Tên bộ từ chia sẻ" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800" />
+            <div class="space-y-1.5">
+              <div class="text-xs text-slate-500">Chọn các từ muốn chia sẻ công khai:</div>
+              <div class="max-h-56 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-xl divide-y divide-slate-100 dark:divide-slate-800">
+                ${Store.items.map(it => `
+                  <label class="flex items-center gap-3 px-3 py-2 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                    <input type="checkbox" class="share-item-cb rounded text-indigo-600" value="${Utils.escapeHtml(it.id)}" checked />
+                    <span class="font-medium">${Utils.escapeHtml(it.term)}</span>
+                    <span class="text-xs text-slate-400 truncate">${Utils.escapeHtml(it.meanings_vi.join(', '))}</span>
+                  </label>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+          <div class="p-4 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2">
+            <button onclick="App.closeModal()" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold">Hủy</button>
+            <button onclick="App.confirmShare()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold">Chia sẻ ngay</button>
+          </div>
+        `);
+      },
+
+      async confirmShare() {
+        const title = document.getElementById('share-title')?.value.trim();
+        const ids = Array.from(document.querySelectorAll('.share-item-cb:checked')).map(cb => cb.value);
+        if (!title || !ids.length) return Utils.toast('Hãy nhập tên bộ từ và chọn ít nhất 1 từ.', 'warning');
+        const ok = await Store.shareToCommunity(title, ids);
+        if (ok) this.closeModal();
+      },
+
+      openWordDetail(itemId) {
+        const item = Store.items.find(i => i.id === itemId);
+        if (!item) return;
+        const p = Store.getProgress(item.id);
+        this.openModal(`
+          <div class="p-5 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3">
+            <div>
+              <h2 class="text-xl font-bold">${Utils.escapeHtml(item.term)} <span class="text-sm font-mono font-normal text-slate-400">${Utils.escapeHtml(item.ipa || '')}</span></h2>
+              <p class="text-sm text-indigo-600 dark:text-indigo-400 font-medium mt-1">${Utils.escapeHtml(item.meanings_vi.join(' · '))}</p>
+            </div>
+            <div class="flex gap-1.5">
+              <button onclick="AudioEngine.speak('${Utils.escapeHtml(item.term).replace(/'/g, "\\'")}', false)" class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800">🔊</button>
+              <button onclick="App.closeModal()" class="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400">✕</button>
+            </div>
+          </div>
+          <div class="p-5 overflow-y-auto space-y-4 text-sm">
+            ${item.definition_en ? `<p class="text-slate-600 dark:text-slate-300">${Utils.escapeHtml(item.definition_en)}</p>` : ''}
+            ${item.collocations?.length ? `<div class="flex flex-wrap gap-1.5">${item.collocations.map(c => `<span class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-medium">${Utils.escapeHtml(c)}</span>`).join('')}</div>` : ''}
+            ${item.examples?.length ? item.examples.map(ex => `
+              <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+                <p class="font-medium">${Utils.escapeHtml(ex.en)}</p>
+                ${ex.vi ? `<p class="text-xs text-slate-500 mt-1">${Utils.escapeHtml(ex.vi)}</p>` : ''}
+              </div>
+            `).join('') : ''}
+            <div class="text-xs text-slate-400 pt-2 border-t border-slate-100 dark:border-slate-800">
+              Trạng thái: <strong class="capitalize">${p.status}</strong> · Đúng: ${p.correct} · Sai: ${p.wrong} · Mastery: ${p.mastery}%
+            </div>
+          </div>
+          <div class="p-4 border-t border-slate-200 dark:border-slate-800 flex justify-between">
+            <button onclick="App.deleteWordConfirm('${Utils.escapeHtml(item.id)}')" class="px-3.5 py-2 rounded-xl text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 text-xs font-semibold">Xóa từ</button>
+            <button onclick="App.closeModal()" class="px-4 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold">Đóng</button>
+          </div>
+        `);
+      },
+
+      async deleteWordConfirm(itemId) {
+        await Store.deleteItem(itemId);
+        this.closeModal();
+        Utils.toast('Đã xóa từ vựng.', 'info');
+        this.render();
+      },
+
+      openAddWordModal() {
+        this.openModal(`
+          <div class="p-5 border-b border-slate-200 dark:border-slate-800 flex justify-between items-center">
+            <h2 class="font-bold text-base">Thêm từ thủ công</h2>
+            <button onclick="App.closeModal()" class="text-slate-400">✕</button>
+          </div>
+          <div class="p-5 space-y-3 text-sm overflow-y-auto">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <input id="nw-term" type="text" placeholder="Từ / cụm từ tiếng Anh *" class="px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800" />
+              <input id="nw-ipa" type="text" placeholder="IPA (vd: /ˈmɪtɪɡeɪt/)" class="px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800" />
+            </div>
+            <input id="nw-vi" type="text" placeholder="Nghĩa tiếng Việt (phân cách bằng dấu phẩy) *" class="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800" />
+            <input id="nw-pos" type="text" placeholder="Loại từ (verb, noun, adjective...)" class="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800" />
+            <input id="nw-colloc" type="text" placeholder="Collocations (phân cách bằng dấu phẩy)" class="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800" />
+            <input id="nw-ex" type="text" placeholder="Câu ví dụ tiếng Anh" class="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800" />
+          </div>
+          <div class="p-4 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2">
+            <button onclick="App.closeModal()" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold">Hủy</button>
+            <button onclick="App.saveNewWord()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold">Lưu từ</button>
+          </div>
+        `);
+      },
+
+      async saveNewWord() {
+        const term = document.getElementById('nw-term')?.value.trim();
+        const viRaw = document.getElementById('nw-vi')?.value.trim();
+        if (!term || !viRaw) return Utils.toast('Vui lòng nhập từ tiếng Anh và nghĩa tiếng Việt.', 'warning');
+        const ex = document.getElementById('nw-ex')?.value.trim();
+        await Store.saveItem({
+          id: Utils.slugify(term) + '_' + Math.random().toString(36).slice(2, 5),
+          set_id: Store.sets[0]?.id || 'set_manual',
+          term,
+          type: term.includes(' ') ? 'phrase' : 'word',
+          pos: document.getElementById('nw-pos')?.value.trim() || '',
+          ipa: document.getElementById('nw-ipa')?.value.trim() || '',
+          meanings_vi: viRaw.split(',').map(s => s.trim()).filter(Boolean),
+          definition_en: '',
+          accepted_answers: [term],
+          synonyms: [],
+          collocations: (document.getElementById('nw-colloc')?.value || '').split(',').map(s => s.trim()).filter(Boolean),
+          examples: ex ? [{ en: ex, vi: '', blank: term }] : [],
+          tags: ['manual'],
+          difficulty: 3,
+          is_public: false,
+        });
+        this.closeModal();
+        Utils.toast(`Đã thêm "${term}".`, 'success');
+        this.render();
+      }
+    };
+
+    window.App = App;
+    window.PracticeEngine = PracticeEngine;
+    window.AudioEngine = AudioEngine;
+    window.Store = Store;
+    window.LearningEngine = LearningEngine;
+    window.GeminiPool = GeminiPool;
+    window.AIService = AIService;
+    window.Utils = Utils;
+
+    window.addEventListener('online', () => {
+      if (Store.user && localStorage.getItem(CONFIG.STORAGE_KEYS.SYNC_QUEUE)) {
+        Store.syncWithSupabase(true);
+      }
+    });
+
+    window.onload = () => App.init();
+  })();
+  </script>
+</body>
+</html>
