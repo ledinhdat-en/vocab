@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Sparkles, Upload, History, AlertTriangle, Settings2, FileText } from 'lucide-react';
+import { Sparkles, Upload, History, AlertTriangle, Settings2, FileText, Link2 } from 'lucide-react';
 import { PageContainer } from '@/components/layout/PageContainer';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
@@ -12,6 +12,8 @@ import { aiService } from '@/infrastructure/ai/AIService';
 import type { AICandidateItem } from '@/core/domain/ai';
 import { createManualVocabularyItem } from '@/core/services/VocabularyService';
 import { parseTranscriptText } from '@/core/utils/transcript';
+import { extractYouTubeVideoId, toCanonicalYouTubeUrl } from '@/core/utils/youtube';
+import { fetchYouTubeTranscript } from '@/infrastructure/ai/youtubeTranscript';
 import { formatDateTime } from '@/core/utils/date';
 import { getErrorMessage } from '@/core/utils/errors';
 import { GenerationPreview } from './GenerationPreview';
@@ -55,6 +57,8 @@ export function AIStudioPage() {
   const [transcriptTitle, setTranscriptTitle] = useState('Video / Lecture Transcript');
   const [transcriptUrl, setTranscriptUrl] = useState('');
   const [transcriptMeta, setTranscriptMeta] = useState<string | null>(null);
+  const [youtubeInput, setYoutubeInput] = useState('');
+  const [fetchingYoutube, setFetchingYoutube] = useState(false);
 
   // Runtime state
   const [running, setRunning] = useState(false);
@@ -234,6 +238,139 @@ export function AIStudioPage() {
     setTranscriptMeta(`Định dạng: ${parsed.format.toUpperCase()} · ${parsed.lineCount} dòng đã làm sạch`);
   };
 
+  const handleYouTubeImport = async (autoExtract: boolean) => {
+    const videoId = extractYouTubeVideoId(youtubeInput);
+    if (!videoId) {
+      pushToast(t.aiStudio.youtubeInvalidUrl, 'error');
+      return;
+    }
+
+    const canonicalUrl = toCanonicalYouTubeUrl(videoId);
+    setFetchingYoutube(true);
+    setRunning(autoExtract);
+    setStageText(t.aiStudio.youtubeFetching);
+    setTranscriptUrl(canonicalUrl);
+
+    try {
+      const cfg = getAIRuntimeConfig();
+      // If user has private Gemini key and is not signed in, skip caption proxy when auto-extracting
+      const user = useAppStore.getState().user;
+      if (autoExtract && !user && cfg.provider === 'private_gemini') {
+        setStageText(t.aiStudio.youtubeAnalyzingVideo);
+        const fallbackRes = await aiService.extractFromYouTubeVideo(
+          canonicalUrl,
+          transcriptTitle.trim() || `YouTube (${videoId})`,
+          cfg,
+          items,
+          setStageText
+        );
+        setLastAIUsage(fallbackRes.usageText);
+        setPreviewState({
+          historyId: fallbackRes.historyId,
+          candidates: fallbackRes.candidates,
+          usageText: fallbackRes.usageText,
+          droppedCount: fallbackRes.droppedCount,
+          defaultSetTitle: `YouTube (${videoId})`,
+          sourceType: 'transcript',
+          sourceTitle: `YouTube (${videoId})`,
+          sourceUrl: canonicalUrl,
+        });
+        await refreshAIHistory();
+        return;
+      }
+
+      const fetched = await fetchYouTubeTranscript(canonicalUrl);
+      if (fetched.ok) {
+        setTranscriptTitle(fetched.title);
+        setTranscriptUrl(fetched.canonicalUrl);
+        setTranscriptInput(fetched.text);
+        const kindLabel = fetched.isAuto
+          ? t.aiStudio.youtubeAutoLabel
+          : t.aiStudio.youtubeManualLabel;
+        const truncNote = fetched.truncated ? ` · ${t.aiStudio.youtubeTruncatedNote}` : '';
+        setTranscriptMeta(`${fetched.language.toUpperCase()} (${kindLabel}) · ${fetched.lineCount}${truncNote}`);
+
+        if (!autoExtract) {
+          pushToast(t.aiStudio.youtubeLoadedToast, 'success');
+          return;
+        }
+
+        const res = await aiService.extractFromTranscript(
+          fetched.text,
+          fetched.title,
+          cfg,
+          items,
+          setStageText
+        );
+        setLastAIUsage(res.usageText);
+        setPreviewState({
+          historyId: res.historyId,
+          candidates: res.candidates,
+          usageText: res.usageText,
+          droppedCount: res.droppedCount,
+          defaultSetTitle: fetched.title || 'YouTube Transcript',
+          sourceType: 'transcript',
+          sourceTitle: fetched.title || 'YouTube Transcript',
+          sourceUrl: fetched.canonicalUrl,
+        });
+        await refreshAIHistory();
+        return;
+      }
+
+      // Handle auth error cleanly
+      if (fetched.code === 'AUTH_REQUIRED') {
+        pushToast(t.aiStudio.youtubeAuthRequired, 'error');
+        return;
+      }
+
+      if (fetched.title) setTranscriptTitle(fetched.title);
+
+      // Automatic fallback to native Gemini public YouTube video understanding
+      const canFallbackToGemini =
+        autoExtract &&
+        (cfg.provider === 'pool_gemini' || cfg.provider === 'private_gemini') &&
+        (fetched.code === 'NO_CAPTIONS' ||
+          fetched.code === 'BLOCKED' ||
+          fetched.code === 'EMPTY_CAPTIONS' ||
+          fetched.code === 'NETWORK_ERROR' ||
+          fetched.code === 'SERVER_ERROR');
+
+      if (canFallbackToGemini) {
+        setStageText(t.aiStudio.youtubeAnalyzingVideo);
+        const titleForVideo = fetched.title || `YouTube (${videoId})`;
+        const res = await aiService.extractFromYouTubeVideo(
+          canonicalUrl,
+          titleForVideo,
+          cfg,
+          items,
+          setStageText
+        );
+        setLastAIUsage(res.usageText);
+        setPreviewState({
+          historyId: res.historyId,
+          candidates: res.candidates,
+          usageText: res.usageText,
+          droppedCount: res.droppedCount,
+          defaultSetTitle: titleForVideo,
+          sourceType: 'transcript',
+          sourceTitle: titleForVideo,
+          sourceUrl: canonicalUrl,
+        });
+        await refreshAIHistory();
+        return;
+      }
+
+      pushToast(fetched.error, 'error');
+    } catch (err) {
+      await refreshAIHistory();
+      pushToast(getErrorMessage(err, t.common.errorTitle), 'error');
+    } finally {
+      setFetchingYoutube(false);
+      setRunning(false);
+      setStageText('');
+    }
+  };
+
   const tabs: { id: StudioTab; label: string }[] = [
     { id: 'enrich', label: t.aiStudio.tabs.enrich },
     { id: 'words', label: t.aiStudio.tabs.words },
@@ -368,11 +505,57 @@ export function AIStudioPage() {
       ) : null}
 
       {tab === 'transcript' ? (
-        <div className="max-w-3xl bg-surface border border-border rounded-card p-6 space-y-4">
+        <div className="max-w-3xl bg-surface border border-border rounded-card p-5 sm:p-6 space-y-5">
           <div className="space-y-1">
             <h2 className="text-base font-semibold">{t.aiStudio.transcriptTitle}</h2>
             <p className="text-xs text-text-secondary">{t.aiStudio.transcriptDesc}</p>
           </div>
+
+          {/* YouTube Auto-Import */}
+          <div className="rounded-[11px] bg-surface-secondary/60 border border-border p-3.5 sm:p-4 space-y-2.5">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-text-primary">
+              <Link2 className="w-3.5 h-3.5 text-primary" />
+              <span>{t.aiStudio.youtubeLabel}</span>
+            </div>
+            <p className="text-[11px] text-text-secondary leading-relaxed">{t.aiStudio.youtubeHint}</p>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <Input
+                value={youtubeInput}
+                onChange={(e) => setYoutubeInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !running && !fetchingYoutube && youtubeInput.trim()) {
+                    e.preventDefault();
+                    void handleYouTubeImport(true);
+                  }
+                }}
+                placeholder={t.aiStudio.youtubePlaceholder}
+                className="flex-1"
+              />
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  size="md"
+                  variant="secondary"
+                  disabled={running || fetchingYoutube || !youtubeInput.trim()}
+                  onClick={() => void handleYouTubeImport(false)}
+                >
+                  {t.aiStudio.youtubeFetchOnly}
+                </Button>
+                <Button
+                  size="md"
+                  variant="primary"
+                  disabled={running || fetchingYoutube || !youtubeInput.trim()}
+                  onClick={() => void handleYouTubeImport(true)}
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{fetchingYoutube ? t.aiStudio.youtubeFetching : t.aiStudio.youtubeFetchAndExtract}</span>
+                </Button>
+              </div>
+            </div>
+            {fetchingYoutube && stageText ? (
+              <p className="text-[11px] font-medium text-primary animate-fade-in">{stageText}</p>
+            ) : null}
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
               value={transcriptTitle}

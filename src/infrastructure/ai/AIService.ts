@@ -77,6 +77,7 @@ export class AIService {
     promptVersion: string;
     cfg: AIRuntimeConfig;
     existingItems: VocabularyItem[];
+    youtubeUrl?: string;
     signal?: AbortSignal;
     onStage?: (stage: string) => void;
   }): Promise<AIBatchGenerationResult> {
@@ -121,6 +122,7 @@ export class AIService {
             schemaVersion: AI_SCHEMA_VERSION,
             model,
             rawText: true,
+            youtubeUrl: params.youtubeUrl,
             signal: params.signal,
           },
           z.string()
@@ -300,6 +302,33 @@ export class AIService {
       promptVersion: PROMPTS.transcriptExtraction.version,
       cfg,
       existingItems,
+      onStage,
+    });
+  }
+
+  async extractFromYouTubeVideo(
+    canonicalUrl: string,
+    title: string,
+    cfg: AIRuntimeConfig,
+    existingItems: VocabularyItem[],
+    onStage?: (stage: string) => void
+  ): Promise<AIBatchGenerationResult> {
+    if (cfg.provider === 'private_deepinfra') {
+      throw new Error(
+        'DeepInfra không hỗ trợ phân tích trực tiếp video YouTube. Hãy chọn Pool Gemini hoặc Gemini riêng.'
+      );
+    }
+    return this.runVocabTask({
+      taskType: 'transcript_extraction',
+      inputTitle: title || 'YouTube Video',
+      systemPrompt: resolveSystemPrompt('transcript_extraction', cfg.customSystemPrompts),
+      userPrompt:
+        'Listen to the attached public YouTube video and extract high-value B2-C2 English vocabulary, phrasal verbs, idioms, and collocations with accurate context sentences from the video.',
+      rawInputForHash: `youtube::${canonicalUrl}`,
+      promptVersion: PROMPTS.transcriptExtraction.version,
+      cfg,
+      existingItems,
+      youtubeUrl: canonicalUrl,
       onStage,
     });
   }

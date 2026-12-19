@@ -9,6 +9,9 @@ export const APP_CONFIG = {
   geminiPoolUrl:
     import.meta.env.VITE_GEMINI_POOL_URL ||
     'https://valrbxleolpewwaepsde.supabase.co/functions/v1/gemini-pool',
+  youtubeTranscriptUrl:
+    import.meta.env.VITE_YOUTUBE_TRANSCRIPT_URL ||
+    `${String(import.meta.env.VITE_SUPABASE_URL || 'https://valrbxleolpewwaepsde.supabase.co').replace(/\/+$/, '')}/functions/v1/youtube-transcript`,
   deepInfraUrl: 'https://api.deepinfra.com/v1/openai/chat/completions',
   deepInfraDefaultModel: 'deepseek-ai/DeepSeek-V4-Flash',
   geminiDefaultModel: 'gemini-3.8-flash',
@@ -41,6 +44,7 @@ export const APP_CONFIG = {
     maxWordsBatch: 40,
     minActionGapMs: 3000,
     requestTimeoutMs: 45000,
+    requestVideoTimeoutMs: 60000,
     cacheMaxEntries: 40,
   },
 } as const;

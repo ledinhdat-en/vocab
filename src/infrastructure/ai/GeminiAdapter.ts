@@ -24,15 +24,31 @@ export class GeminiAdapter implements AIProvider {
         : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`;
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), APP_CONFIG.aiLimits.requestTimeoutMs);
+    const timeoutId = setTimeout(
+      () => controller.abort(),
+      request.youtubeUrl
+        ? APP_CONFIG.aiLimits.requestVideoTimeoutMs
+        : APP_CONFIG.aiLimits.requestTimeoutMs
+    );
     if (request.signal) {
       request.signal.addEventListener('abort', () => controller.abort(), { once: true });
     }
 
     try {
+      const userParts: Record<string, unknown>[] = [];
+      if (request.youtubeUrl) {
+        userParts.push({
+          fileData: {
+            mimeType: 'video/*',
+            fileUri: request.youtubeUrl,
+          },
+        });
+      }
+      userParts.push({ text: request.userPrompt });
+
       const payload: Record<string, unknown> = {
         systemInstruction: { parts: [{ text: request.systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: request.userPrompt }] }],
+        contents: [{ role: 'user', parts: userParts }],
         generationConfig: {
           temperature: request.temperature ?? 0.3,
           maxOutputTokens: request.maxTokens ?? 4000,

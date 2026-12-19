@@ -7,7 +7,34 @@ const MAX_INPUT_CHARS = 12000;
 const MAX_SYSTEM_CHARS = 4000;
 const MAX_KEY_ATTEMPTS = 2;
 const UPSTREAM_TIMEOUT_MS = 10000;
+const UPSTREAM_VIDEO_TIMEOUT_MS = 28000;
+const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 const DAILY_REQUEST_LIMIT = Math.max(1, Number(Deno.env.get("AI_DAILY_LIMIT") || "40"));
+
+function normalizeYouTubeUrl(raw: unknown): string | null {
+  const input = String(raw || "").trim();
+  if (!input) return null;
+  if (YOUTUBE_ID_RE.test(input)) return `https://www.youtube.com/watch?v=${input}`;
+  try {
+    const u = new URL(input);
+    const host = u.hostname.replace(/^(www|m|music)\./, "");
+    let id = "";
+    if (host === "youtu.be") {
+      id = u.pathname.split("/").filter(Boolean)[0] || "";
+    } else if (host === "youtube.com" || host === "youtube-nocookie.com") {
+      if (u.pathname === "/watch") id = u.searchParams.get("v") || "";
+      else {
+        const parts = u.pathname.split("/").filter(Boolean);
+        if (parts[0] === "shorts" || parts[0] === "embed" || parts[0] === "live" || parts[0] === "v") {
+          id = parts[1] || "";
+        }
+      }
+    }
+    return YOUTUBE_ID_RE.test(id) ? `https://www.youtube.com/watch?v=${id}` : null;
+  } catch {
+    return null;
+  }
+}
 
 const CONFIGURED_ORIGINS = (Deno.env.get("ALLOWED_ORIGINS") || "")
   .split(",")
@@ -69,11 +96,17 @@ async function callGemini(
   model: string,
   prompt: string,
   systemInstruction?: string,
-  timeoutMs = UPSTREAM_TIMEOUT_MS
+  timeoutMs = UPSTREAM_TIMEOUT_MS,
+  youtubeUrl?: string
 ): Promise<Response> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const parts: Record<string, unknown>[] = [];
+  if (youtubeUrl) {
+    parts.push({ fileData: { mimeType: "video/*", fileUri: youtubeUrl } });
+  }
+  parts.push({ text: prompt });
   const body: Record<string, unknown> = {
-    contents: [{ role: "user", parts: [{ text: prompt }] }],
+    contents: [{ role: "user", parts }],
     generationConfig: { responseMimeType: "application/json" },
   };
   if (systemInstruction) {
@@ -168,6 +201,11 @@ Deno.serve(async (req) => {
     const requestedRaw = String(payload.model || DEFAULT_MODEL).trim();
     const requestedModel = ALLOWED_MODELS.has(requestedRaw) ? requestedRaw : DEFAULT_MODEL;
     const taskType = String(payload.task_type || "general").slice(0, 60);
+    const hasRawYoutube = payload.youtube_url !== undefined && payload.youtube_url !== null && String(payload.youtube_url).trim() !== "";
+    const youtubeUrl = hasRawYoutube ? normalizeYouTubeUrl(payload.youtube_url) : undefined;
+    if (hasRawYoutube && !youtubeUrl) {
+      return jsonResp(req, { ok: false, error: "Link video YouTube không hợp lệ." }, 400);
+    }
 
     if (!prompt) return jsonResp(req, { ok: false, error: "Thiếu nội dung prompt." }, 400);
     if (prompt.length > MAX_INPUT_CHARS) {
@@ -240,7 +278,14 @@ Deno.serve(async (req) => {
       for (const keyRow of candidates) {
         let res: Response;
         try {
-          res = await callGemini(keyRow.api_key, modelToTry, prompt, system, UPSTREAM_TIMEOUT_MS);
+          res = await callGemini(
+            keyRow.api_key,
+            modelToTry,
+            prompt,
+            system,
+            youtubeUrl ? UPSTREAM_VIDEO_TIMEOUT_MS : UPSTREAM_TIMEOUT_MS,
+            youtubeUrl || undefined
+          );
         } catch (err) {
           const isTimeout = err instanceof Error && err.name === "AbortError";
           lastError = isTimeout ? `Timeout (${modelToTry})` : "Network error";
@@ -318,6 +363,14 @@ Deno.serve(async (req) => {
           await supabase
             .from("shared_gemini_keys")
             .update({ last_error: `HTTP ${res.status}: ${errText}` })
+            .eq("id", keyRow.id);
+          skipModelOnHighDemand = true;
+          break;
+        } else if (res.status === 400 && youtubeUrl) {
+          // Model may not support YouTube fileData; try next fallback model
+          await supabase
+            .from("shared_gemini_keys")
+            .update({ last_error: `HTTP 400 (video): ${errText}` })
             .eq("id", keyRow.id);
           skipModelOnHighDemand = true;
           break;

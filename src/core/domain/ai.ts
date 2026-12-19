@@ -22,6 +22,7 @@ export interface AIRequest {
   rawText?: boolean;
   cacheKey?: string | null;
   userScope?: string;
+  youtubeUrl?: string;
   signal?: AbortSignal;
 }
 

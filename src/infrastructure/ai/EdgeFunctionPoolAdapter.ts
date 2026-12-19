@@ -12,7 +12,11 @@ export class EdgeFunctionPoolAdapter implements AIProvider {
 
   constructor(readonly model: string = APP_CONFIG.geminiDefaultModel) {}
 
-  private async callEdgeFunction(payload: Record<string, unknown>, signal?: AbortSignal) {
+  private async callEdgeFunction(
+    payload: Record<string, unknown>,
+    signal?: AbortSignal,
+    timeoutMs: number = APP_CONFIG.aiLimits.requestTimeoutMs
+  ) {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       apikey: APP_CONFIG.supabasePublishableKey,
@@ -31,7 +35,7 @@ export class EdgeFunctionPoolAdapter implements AIProvider {
     }
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), APP_CONFIG.aiLimits.requestTimeoutMs);
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
     if (signal) {
       signal.addEventListener('abort', () => controller.abort(), { once: true });
     }
@@ -85,8 +89,12 @@ export class EdgeFunctionPoolAdapter implements AIProvider {
           system: request.systemPrompt,
           prompt: request.userPrompt,
           model: request.model || this.model,
+          ...(request.youtubeUrl ? { youtube_url: request.youtubeUrl } : {}),
         },
-        request.signal
+        request.signal,
+        request.youtubeUrl
+          ? APP_CONFIG.aiLimits.requestVideoTimeoutMs
+          : APP_CONFIG.aiLimits.requestTimeoutMs
       );
 
       const text = String(data.text || '').trim();
