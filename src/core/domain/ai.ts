@@ -6,6 +6,7 @@ export type AITaskType =
   | 'word_list_generation'
   | 'passage_extraction'
   | 'transcript_extraction'
+  | 'youtube_transcribe'
   | 'explain_word'
   | 'explain_mistake'
   | 'health_check';

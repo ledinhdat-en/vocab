@@ -333,6 +333,57 @@ export class AIService {
     });
   }
 
+  async transcribeYouTubeVideo(
+    canonicalUrl: string,
+    cfg: AIRuntimeConfig,
+    onStage?: (stage: string) => void
+  ): Promise<{ text: string; model: string; usageText: string }> {
+    if (cfg.provider === 'private_deepinfra') {
+      throw new Error(
+        'DeepInfra không hỗ trợ đọc trực tiếp video YouTube. Hãy chọn Pool Gemini hoặc Gemini riêng.'
+      );
+    }
+    onStage?.('Đang nhờ Gemini chép lời video YouTube...');
+    const adapter = this.createAdapter(cfg);
+    const res = await adapter.generate(
+      {
+        taskType: 'youtube_transcribe',
+        systemPrompt:
+          'Return ONLY valid JSON (no markdown fences, no commentary) with the exact shape: {"transcript":"full spoken English transcript text"}. Preserve exact wording and punctuation. Do not invent dialogue.',
+        userPrompt:
+          'Transcribe the spoken dialogue of this public YouTube video into clean plain text (no timestamps, no speaker labels unless essential).',
+        promptVersion: '1.0.0',
+        schemaVersion: '1.0',
+        model: this.getModelForProvider(cfg),
+        rawText: true,
+        youtubeUrl: canonicalUrl,
+        temperature: 0.1,
+        maxTokens: 4000,
+      },
+      z.string()
+    );
+    const raw = (res.rawText || res.data || '').trim();
+    const cleanedJson = raw
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+    let transcript = '';
+    try {
+      const parsed = JSON.parse(cleanedJson) as { transcript?: unknown };
+      if (typeof parsed.transcript === 'string') transcript = parsed.transcript.trim();
+    } catch {
+      transcript = cleanedJson;
+    }
+    if (!transcript) {
+      throw new Error('Gemini không trả về nội dung chép lời hợp lệ.');
+    }
+    return {
+      text: transcript.slice(0, APP_CONFIG.aiLimits.maxPassageChars),
+      model: res.model,
+      usageText: res.usageText,
+    };
+  }
+
   async explainWord(item: VocabularyItem, cfg: AIRuntimeConfig): Promise<string> {
     const adapter = this.createAdapter(cfg);
     const res = await adapter.generate(

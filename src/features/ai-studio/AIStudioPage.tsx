@@ -397,6 +397,32 @@ export function AIStudioPage() {
     }
   };
 
+  const handleYouTubeTranscribe = async () => {
+    if (!youtubeNotice) return;
+    setFetchingYoutube(true);
+    setStageText(t.aiStudio.youtubeTranscribing);
+    try {
+      const cfg = getAIRuntimeConfig();
+      const res = await aiService.transcribeYouTubeVideo(
+        youtubeNotice.canonicalUrl,
+        cfg,
+        setStageText
+      );
+      setLastAIUsage(res.usageText);
+      setTranscriptTitle(youtubeNotice.title);
+      setTranscriptUrl(youtubeNotice.canonicalUrl);
+      setTranscriptInput(res.text);
+      setTranscriptMeta(`Gemini · ${res.model} · ${res.text.length.toLocaleString()} ${t.aiStudio.charsLabel}`);
+      setYoutubeNotice(null);
+      pushToast(t.aiStudio.youtubeTranscribedToast, 'success');
+    } catch (err) {
+      pushToast(getErrorMessage(err, t.common.errorTitle), 'error');
+    } finally {
+      setFetchingYoutube(false);
+      setStageText('');
+    }
+  };
+
   const tabs: { id: StudioTab; label: string }[] = [
     { id: 'enrich', label: t.aiStudio.tabs.enrich },
     { id: 'words', label: t.aiStudio.tabs.words },
@@ -581,18 +607,29 @@ export function AIStudioPage() {
               <p className="text-[11px] font-medium text-primary animate-fade-in">{stageText}</p>
             ) : null}
             {youtubeNotice && !fetchingYoutube ? (
-              <div className="p-3 rounded-[9px] bg-warning-soft border border-warning/30 space-y-2 text-xs">
+              <div className="p-3 rounded-[9px] bg-warning-soft border border-warning/30 space-y-2.5 text-xs">
                 <p className="text-text-primary leading-relaxed">{t.aiStudio.youtubeBlockedBanner}</p>
                 {aiProvider !== 'private_deepinfra' ? (
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    disabled={running}
-                    onClick={() => void handleYouTubeImport(true, { skipCaptions: true })}
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>{t.aiStudio.youtubeAnalyzeDirectly}</span>
-                  </Button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={running}
+                      onClick={() => void handleYouTubeImport(true, { skipCaptions: true })}
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>{t.aiStudio.youtubeAnalyzeDirectly}</span>
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={running}
+                      onClick={() => void handleYouTubeTranscribe()}
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>{t.aiStudio.youtubeTranscribeDirectly}</span>
+                    </Button>
+                  </div>
                 ) : null}
               </div>
             ) : null}
