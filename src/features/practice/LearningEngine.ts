@@ -157,9 +157,15 @@ export const LearningEngine = {
       if (intersected.length > 0) eligible = intersected;
     }
 
+    const p = progressMap[item.id] ?? createEmptyProgress(item.id);
+    const totalAttempts = (p.correct || 0) + (p.wrong || 0);
+    // Any new / never-studied word automatically starts with 4-option multiple choice
+    if ((p.status === 'new' || totalAttempts === 0) && eligible.includes('multiple_choice')) {
+      return 'multiple_choice';
+    }
+
     const candidates =
       eligible.length > 1 && lastMode ? eligible.filter((m) => m !== lastMode) : eligible;
-    const p = progressMap[item.id] ?? createEmptyProgress(item.id);
     const modeStats = p.mode_stats || {};
 
     let bestMode = candidates[0] ?? 'multiple_choice';

@@ -102,4 +102,27 @@ describe('LearningEngine regression (exact v1 SRS formulas)', () => {
     };
     expect(LearningEngine.getEligibleModes(minimal, { canSpeak: false })).toEqual(['multiple_choice']);
   });
+
+  it('always assigns multiple_choice to new / never-studied words in adaptive selection', () => {
+    const newItem = STARTER_ITEMS[0]!;
+    const queue = LearningEngine.buildSessionQueue({
+      items: STARTER_ITEMS.slice(0, 4),
+      progressMap: {},
+      limit: 4,
+      canSpeak: true,
+      rng: () => 0.1,
+    });
+    expect(queue).toHaveLength(4);
+    expect(queue.every((entry) => entry.mode === 'multiple_choice')).toBe(true);
+
+    // Even if previous question was multiple_choice, another new word still gets multiple_choice
+    expect(
+      LearningEngine.selectAdaptiveMode(newItem, {}, 'multiple_choice', { multiple_choice: 5 }, { canSpeak: true })
+    ).toBe('multiple_choice');
+
+    // Explicit custom filter excluding multiple_choice is still respected
+    expect(
+      LearningEngine.selectAdaptiveMode(newItem, {}, null, {}, { canSpeak: true, allowedModes: ['listening', 'active_recall'] })
+    ).not.toBe('multiple_choice');
+  });
 });
