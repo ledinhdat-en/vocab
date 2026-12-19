@@ -109,6 +109,18 @@
   }
 }
 
+@keyframes tileLandPop {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.09);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
 .animate-fade-in {
   animation: fadeIn 150ms cubic-bezier(0.2, 0, 0, 1) forwards;
 }
@@ -117,9 +129,14 @@
   animation: sheetUp 180ms cubic-bezier(0.2, 0, 0, 1) forwards;
 }
 
+.animate-tile-pop {
+  animation: tileLandPop 150ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-fade-in,
   .animate-sheet-up,
+  .animate-tile-pop,
   .transition-ui {
     animation: none !important;
     transition: none !important;

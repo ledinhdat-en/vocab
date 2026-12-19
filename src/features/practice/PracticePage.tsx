@@ -33,6 +33,7 @@ import { getItemIdsForSet } from '@/core/services/VocabularyService';
 import { aiService } from '@/infrastructure/ai/AIService';
 import { getErrorMessage } from '@/core/utils/errors';
 import { useI18n } from '@/core/i18n/useI18n';
+import { LetterTileInput } from './LetterTileInput';
 
 type HubTab = 'adaptive' | 'due' | 'weak' | 'custom' | 'history';
 
@@ -73,10 +74,29 @@ export function PracticePage() {
   const { t } = useI18n();
 
   const [textInput, setTextInput] = useState('');
+  const [tilesComplete, setTilesComplete] = useState(false);
+  const [inputMethodPref, setInputMethodPref] = useState<'auto' | 'tiles' | 'keyboard'>('auto');
+  const [isMobileDevice, setIsMobileDevice] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? window.matchMedia('(max-width: 639px), (pointer: coarse)').matches
+      : false
+  );
   const [mistakeExplanation, setMistakeExplanation] = useState<string | null>(null);
   const [explainingMistake, setExplainingMistake] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mql = window.matchMedia('(max-width: 639px), (pointer: coarse)');
+    const onChange = () => setIsMobileDevice(mql.matches);
+    onChange();
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, []);
+
+  const useTiles =
+    inputMethodPref === 'tiles' || (inputMethodPref === 'auto' && isMobileDevice);
 
   // Custom Practice form state
   const [customLimit, setCustomLimit] = useState(settings.questionsPerSession || 15);
@@ -95,11 +115,17 @@ export function PracticePage() {
   // Reset input & mistake explanation per question
   useEffect(() => {
     setTextInput('');
+    setTilesComplete(false);
     setMistakeExplanation(null);
-    if (phase === 'answering' && currentQuestion && MODES_META[currentQuestion.mode].type === 'input') {
+    if (
+      phase === 'answering' &&
+      currentQuestion &&
+      MODES_META[currentQuestion.mode].type === 'input' &&
+      !useTiles
+    ) {
       setTimeout(() => inputRef.current?.focus(), 20);
     }
-  }, [currentQuestion?.item.id, currentQuestion?.mode, phase]);
+  }, [currentQuestion?.item.id, currentQuestion?.mode, phase, useTiles]);
 
   // Global keyboard shortcuts for Zen Practice session
   useEffect(() => {
@@ -110,7 +136,10 @@ export function PracticePage() {
         mode: currentQuestion.mode,
         modalOpen: commandPaletteOpen || quickAddOpen || Boolean(detailItemId),
         onChoice: (idx) => submitChoice(idx),
-        onSubmitText: () => submitTextInput(textInput),
+        onSubmitText: () => {
+          if (useTiles && !tilesComplete) return;
+          submitTextInput(textInput);
+        },
         onNext: () => nextQuestion(),
         onSpeak: (slow) => AudioEngine.speak(currentQuestion.item.term, slow, settings.speechRate),
         onExit: () => exitSession(),
@@ -125,6 +154,8 @@ export function PracticePage() {
     quickAddOpen,
     detailItemId,
     textInput,
+    useTiles,
+    tilesComplete,
     submitChoice,
     submitTextInput,
     nextQuestion,
@@ -295,32 +326,40 @@ export function PracticePage() {
         {/* Centered Zen question area */}
         <div className="flex-1 flex flex-col justify-center max-w-xl w-full mx-auto px-4 py-5 sm:py-8 space-y-6 sm:space-y-8">
           <div className="text-center space-y-2.5 sm:space-y-3">
-            <div className="flex items-center justify-center gap-2.5 sm:gap-3 flex-wrap">
-              <h2
-                className={`text-2xl sm:text-4xl font-semibold tracking-tight leading-snug text-text-primary break-words max-w-full ${
-                  currentQuestion.mode === 'missing_letters' ? 'font-mono tracking-wider sm:tracking-widest' : ''
-                }`}
-              >
-                {currentQuestion.promptTitle}
-              </h2>
-              {currentQuestion.mode === 'multiple_choice' ||
-              currentQuestion.mode === 'listening' ||
-              currentQuestion.mode === 'collocation' ||
-              phase === 'feedback' ? (
-                <button
-                  onClick={() =>
-                    AudioEngine.speak(currentQuestion.item.term, false, settings.speechRate)
-                  }
-                  title="Phát âm (Space)"
-                  aria-label="Phát âm"
-                  className="w-11 h-11 sm:w-10 sm:h-10 rounded-[11px] bg-primary-soft text-primary flex items-center justify-center hover:opacity-85 active:scale-95 transition-ui shrink-0"
+            {!(currentQuestion.mode === 'missing_letters' && useTiles && phase === 'answering') ? (
+              <div className="flex items-center justify-center gap-2.5 sm:gap-3 flex-wrap">
+                <h2
+                  className={`text-2xl sm:text-4xl font-semibold tracking-tight leading-snug text-text-primary break-words max-w-full ${
+                    currentQuestion.mode === 'missing_letters' ? 'font-mono tracking-wider sm:tracking-widest' : ''
+                  }`}
                 >
-                  <Volume2 className="w-5 h-5" />
-                </button>
-              ) : null}
-            </div>
+                  {currentQuestion.promptTitle}
+                </h2>
+                {currentQuestion.mode === 'multiple_choice' ||
+                currentQuestion.mode === 'listening' ||
+                currentQuestion.mode === 'collocation' ||
+                phase === 'feedback' ? (
+                  <button
+                    onClick={() =>
+                      AudioEngine.speak(currentQuestion.item.term, false, settings.speechRate)
+                    }
+                    title="Phát âm (Space)"
+                    aria-label="Phát âm"
+                    className="w-11 h-11 sm:w-10 sm:h-10 rounded-[11px] bg-primary-soft text-primary flex items-center justify-center hover:opacity-85 active:scale-95 transition-ui shrink-0"
+                  >
+                    <Volume2 className="w-5 h-5" />
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
             {currentQuestion.promptSub ? (
-              <p className="text-sm sm:text-base text-text-secondary max-w-md mx-auto">
+              <p
+                className={
+                  currentQuestion.mode === 'missing_letters' && useTiles && phase === 'answering'
+                    ? 'text-xl sm:text-2xl font-semibold tracking-tight text-text-primary max-w-md mx-auto'
+                    : 'text-sm sm:text-base text-text-secondary max-w-md mx-auto'
+                }
+              >
                 {currentQuestion.promptSub}
               </p>
             ) : null}
@@ -378,40 +417,81 @@ export function PracticePage() {
                 </div>
               ) : null}
 
-              <Input
-                ref={inputRef}
-                value={phase === 'feedback' && lastResult ? lastResult.userAnswer : textInput}
-                disabled={phase === 'feedback'}
-                onChange={(e) => setTextInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing) return;
-                  if (e.key === 'Enter' && !e.repeat && phase === 'answering') {
-                    e.preventDefault();
-                    submitTextInput(textInput);
+              {useTiles ? (
+                <LetterTileInput
+                  target={
+                    currentQuestion.mode === 'context'
+                      ? currentQuestion.accepted?.[0] || currentQuestion.item.term
+                      : currentQuestion.item.term
                   }
-                }}
-                autoComplete="off"
-                autoCorrect="off"
-                autoCapitalize="off"
-                spellCheck={false}
-                placeholder={t.practice.inputPlaceholder}
-                className={`h-12 text-center text-lg font-semibold ${
-                  phase === 'feedback' && lastResult
-                    ? lastResult.isCorrect
-                      ? 'border-success bg-success-soft'
-                      : 'border-danger bg-danger-soft'
-                    : ''
-                }`}
-              />
+                  mode={currentQuestion.mode}
+                  seedKey={`${session.id}::${session.index}::${currentQuestion.item.id}::${currentQuestion.mode}`}
+                  disabled={phase === 'feedback'}
+                  feedbackStatus={
+                    phase === 'feedback' && lastResult
+                      ? lastResult.isCorrect
+                        ? 'correct'
+                        : 'wrong'
+                      : null
+                  }
+                  onChangeAnswer={(assembled, complete) => {
+                    setTextInput(assembled);
+                    setTilesComplete(complete);
+                  }}
+                />
+              ) : (
+                <Input
+                  ref={inputRef}
+                  value={phase === 'feedback' && lastResult ? lastResult.userAnswer : textInput}
+                  disabled={phase === 'feedback'}
+                  onChange={(e) => setTextInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return;
+                    if (e.key === 'Enter' && !e.repeat && phase === 'answering') {
+                      e.preventDefault();
+                      submitTextInput(textInput);
+                    }
+                  }}
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                  placeholder={t.practice.inputPlaceholder}
+                  className={`h-12 text-center text-lg font-semibold ${
+                    phase === 'feedback' && lastResult
+                      ? lastResult.isCorrect
+                        ? 'border-success bg-success-soft'
+                        : 'border-danger bg-danger-soft'
+                      : ''
+                  }`}
+                />
+              )}
 
               {phase === 'answering' ? (
-                <div className="flex items-center justify-between gap-3 pt-1">
-                  <Button size="md" variant="ghost" className="h-11 sm:h-9" onClick={giveUp}>
-                    {t.practice.giveUp}
-                  </Button>
-                  <Button variant="primary" className="h-11 sm:h-9 px-6 flex-1 sm:flex-initial" onClick={() => submitTextInput(textInput)}>
-                    {t.practice.check}
-                  </Button>
+                <div className="space-y-2.5 pt-1">
+                  <div className="flex items-center justify-between gap-3">
+                    <Button size="md" variant="ghost" className="h-11 sm:h-9" onClick={giveUp}>
+                      {t.practice.giveUp}
+                    </Button>
+                    <Button
+                      variant="primary"
+                      disabled={useTiles ? !tilesComplete : !textInput.trim()}
+                      className="h-11 sm:h-9 px-6 flex-1 sm:flex-initial"
+                      onClick={() => submitTextInput(textInput)}
+                    >
+                      {t.practice.check}
+                    </Button>
+                  </div>
+                  <div className="flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() => setInputMethodPref(useTiles ? 'keyboard' : 'tiles')}
+                      className="inline-flex items-center gap-1.5 text-[11px] font-medium text-text-secondary hover:text-text-primary transition-ui py-1 px-2 rounded"
+                    >
+                      <Keyboard className="w-3.5 h-3.5" />
+                      <span>{useTiles ? t.practice.switchToKeyboard : t.practice.switchToTiles}</span>
+                    </button>
+                  </div>
                 </div>
               ) : null}
             </div>
