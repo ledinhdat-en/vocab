@@ -11,9 +11,16 @@ import {
   Cpu,
   Users,
   TrendingUp,
+  Briefcase,
+  Scale,
   GraduationCap,
   HeartPulse,
   Landmark,
+  Building2,
+  Activity,
+  Compass,
+  UserCheck,
+  MessageCircle,
   BookOpen,
   MessageSquareQuote,
   GitMerge,
@@ -45,11 +52,18 @@ type CollectionsView = 'smart' | 'sets';
 const TOPIC_ICONS: Record<TopicId, React.ComponentType<{ className?: string }>> = {
   environment: Leaf,
   technology: Cpu,
-  society: Users,
   economy: TrendingUp,
+  work: Briefcase,
+  society: Users,
+  law_politics: Scale,
   education: GraduationCap,
   health: HeartPulse,
   culture: Landmark,
+  urban: Building2,
+  change_impact: Activity,
+  reasoning: Compass,
+  behavior: UserCheck,
+  communication: MessageCircle,
   academic: BookOpen,
 };
 
@@ -233,75 +247,151 @@ export function CollectionsTab({ onSelectCollection }: { onSelectCollection: (fi
               </div>
             </section>
 
-            {/* Topics */}
-            <section className="space-y-3">
-              <div>
-                <h2 className="text-sm font-semibold text-text-primary">{t.vocabulary.byTopicTitle}</h2>
-                <p className="text-xs text-text-secondary">{t.vocabulary.byTopicDesc}</p>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                {smart.topics.map((group) => {
-                  const topicId = group.key as TopicId;
-                  const Icon = TOPIC_ICONS[topicId];
-                  const pct = group.count ? Math.round((group.knownCount / group.count) * 100) : 0;
-                  const presentLevels = CEFR_LEVELS.filter((l) => (group.cefrBreakdown[l] || 0) > 0);
-                  return (
-                    <div
-                      key={group.id}
-                      className="bg-surface border border-border rounded-card p-4 sm:p-5 flex flex-col justify-between gap-3.5"
-                    >
-                      <div className="space-y-2.5">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <div className="w-8 h-8 rounded-[9px] bg-primary-soft text-primary flex items-center justify-center shrink-0">
-                              <Icon className="w-4 h-4" />
+            {/* Real-world Domain Topics */}
+            {smart.domainTopics.length > 0 ? (
+              <section className="space-y-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-text-primary">{t.vocabulary.byTopicTitle}</h2>
+                  <p className="text-xs text-text-secondary">{t.vocabulary.byTopicDesc}</p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                  {smart.domainTopics.map((group) => {
+                    const topicId = group.key as TopicId;
+                    const Icon = TOPIC_ICONS[topicId];
+                    const pct = group.count ? Math.round((group.knownCount / group.count) * 100) : 0;
+                    const presentLevels = CEFR_LEVELS.filter((l) => (group.cefrBreakdown[l] || 0) > 0);
+                    return (
+                      <div
+                        key={group.id}
+                        className="bg-surface border border-border rounded-card p-4 sm:p-5 flex flex-col justify-between gap-3.5"
+                      >
+                        <div className="space-y-2.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="w-8 h-8 rounded-[9px] bg-primary-soft text-primary flex items-center justify-center shrink-0">
+                                <Icon className="w-4 h-4" />
+                              </div>
+                              <h3 className="text-sm font-semibold text-text-primary truncate">
+                                {t.vocabulary.topicLabels[topicId]}
+                              </h3>
                             </div>
-                            <h3 className="text-sm font-semibold text-text-primary truncate">
-                              {t.vocabulary.topicLabels[topicId]}
-                            </h3>
-                          </div>
-                          <span className="text-xs font-mono text-text-secondary shrink-0">
-                            {group.count} {t.common.words}
-                          </span>
-                        </div>
-
-                        <div className="flex flex-wrap gap-1">
-                          {presentLevels.map((lvl) => (
-                            <span
-                              key={lvl}
-                              className="px-1.5 py-0.5 rounded bg-surface-secondary text-[10px] font-mono font-medium text-text-secondary"
-                            >
-                              {lvl}: {group.cefrBreakdown[lvl]}
+                            <span className="text-xs font-mono text-text-secondary shrink-0">
+                              {group.count} {t.common.words}
                             </span>
-                          ))}
-                        </div>
+                          </div>
 
-                        <div className="space-y-1">
-                          <ProgressBar value={pct} tone="primary" />
-                          <div className="text-[11px] text-text-secondary">
-                            {t.vocabulary.knownOf}:{' '}
-                            <strong className="text-text-primary font-mono">
-                              {group.knownCount}/{group.count}
-                            </strong>
+                          <div className="flex flex-wrap gap-1">
+                            {presentLevels.map((lvl) => (
+                              <span
+                                key={lvl}
+                                className="px-1.5 py-0.5 rounded bg-surface-secondary text-[10px] font-mono font-medium text-text-secondary"
+                              >
+                                {lvl}: {group.cefrBreakdown[lvl]}
+                              </span>
+                            ))}
+                          </div>
+
+                          <div className="space-y-1">
+                            <ProgressBar value={pct} tone="primary" />
+                            <div className="text-[11px] text-text-secondary">
+                              {t.vocabulary.knownOf}:{' '}
+                              <strong className="text-text-primary font-mono">
+                                {group.knownCount}/{group.count}
+                              </strong>
+                            </div>
                           </div>
                         </div>
-                      </div>
 
-                      <div className="flex items-center justify-between gap-2 pt-3 border-t border-border">
-                        <Button size="sm" variant="secondary" onClick={() => practiceGroup(group.itemIds)}>
-                          <Play className="w-3.5 h-3.5" />
-                          {t.vocabulary.studyShort}
-                        </Button>
-                        <Button size="sm" variant="ghost" onClick={() => onSelectCollection(group.id)}>
-                          {t.vocabulary.viewWords}
-                          <ArrowRight className="w-3.5 h-3.5" />
-                        </Button>
+                        <div className="flex items-center justify-between gap-2 pt-3 border-t border-border">
+                          <Button size="sm" variant="secondary" onClick={() => practiceGroup(group.itemIds)}>
+                            <Play className="w-3.5 h-3.5" />
+                            {t.vocabulary.studyShort}
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={() => onSelectCollection(group.id)}>
+                            {t.vocabulary.viewWords}
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </Button>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
+                    );
+                  })}
+                </div>
+              </section>
+            ) : null}
+
+            {/* Academic Thinking & Expression Topics */}
+            {smart.academicTopics.length > 0 ? (
+              <section className="space-y-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-text-primary">
+                    {t.vocabulary.byAcademicSkillsTitle}
+                  </h2>
+                  <p className="text-xs text-text-secondary">{t.vocabulary.byAcademicSkillsDesc}</p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                  {smart.academicTopics.map((group) => {
+                    const topicId = group.key as TopicId;
+                    const Icon = TOPIC_ICONS[topicId];
+                    const pct = group.count ? Math.round((group.knownCount / group.count) * 100) : 0;
+                    const presentLevels = CEFR_LEVELS.filter((l) => (group.cefrBreakdown[l] || 0) > 0);
+                    return (
+                      <div
+                        key={group.id}
+                        className="bg-surface border border-border rounded-card p-4 sm:p-5 flex flex-col justify-between gap-3.5"
+                      >
+                        <div className="space-y-2.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="w-8 h-8 rounded-[9px] bg-surface-secondary text-primary flex items-center justify-center shrink-0">
+                                <Icon className="w-4 h-4" />
+                              </div>
+                              <h3 className="text-sm font-semibold text-text-primary truncate">
+                                {t.vocabulary.topicLabels[topicId]}
+                              </h3>
+                            </div>
+                            <span className="text-xs font-mono text-text-secondary shrink-0">
+                              {group.count} {t.common.words}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap gap-1">
+                            {presentLevels.map((lvl) => (
+                              <span
+                                key={lvl}
+                                className="px-1.5 py-0.5 rounded bg-surface-secondary text-[10px] font-mono font-medium text-text-secondary"
+                              >
+                                {lvl}: {group.cefrBreakdown[lvl]}
+                              </span>
+                            ))}
+                          </div>
+
+                          <div className="space-y-1">
+                            <ProgressBar value={pct} tone="primary" />
+                            <div className="text-[11px] text-text-secondary">
+                              {t.vocabulary.knownOf}:{' '}
+                              <strong className="text-text-primary font-mono">
+                                {group.knownCount}/{group.count}
+                              </strong>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-3 border-t border-border">
+                          <Button size="sm" variant="secondary" onClick={() => practiceGroup(group.itemIds)}>
+                            <Play className="w-3.5 h-3.5" />
+                            {t.vocabulary.studyShort}
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={() => onSelectCollection(group.id)}>
+                            {t.vocabulary.viewWords}
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            ) : null}
 
             {/* Phrases & Structures */}
             {smart.phrases ? (

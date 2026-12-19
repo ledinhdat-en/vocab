@@ -54,7 +54,7 @@ const VOCAB_JSON_SHAPE =
   '{"items":[{"id":"slug","term":"word","item_type":"word|phrase|structure","pos":"verb|noun|adjective|adverb|idiom|phrase","ipa":"/ipa/","meanings_vi":["nghĩa 1","nghĩa 2"],"definition_en":"Concise English definition.","accepted_answers":["word"],"synonyms":["syn1"],"antonyms":[],"collocations":["colloc 1","colloc 2"],"examples":[{"en":"Natural academic example sentence.","vi":"Câu dịch tiếng Việt tự nhiên.","blank":"word"}],"tags":["B2","Environment"],"difficulty":3}]}';
 
 const TAG_GUIDANCE =
-  'In tags, always include exactly 1 CEFR level (B1, B2, C1, or C2) matching difficulty (1-2=B1, 3=B2, 4=C1, 5=C2) and 1 topic tag chosen from: Environment, Technology, Society, Economy, Education, Health, Culture, Academic.';
+  'In tags, always include exactly 1 CEFR level (B1, B2, C1, or C2) matching difficulty (1-2=B1, 3=B2, 4=C1, 5=C2) and 1 specific topic tag chosen from: Environment, Technology, Economy, Work, Society, Politics, Education, Health, Culture, Urban, Change, Reasoning, Behavior, Communication.';
 
 export const PROMPTS = {
   quickEnrichment: {

@@ -36,13 +36,14 @@ describe('SmartCategoryService', () => {
     expect(
       inferPrimaryTopic({
         ...base,
-        term: 'escalate',
-        definition_en: 'Become more intense during a war or conflict',
-        meanings_vi: ['leo thang xung đột'],
+        term: 'sanction',
+        definition_en: 'An official penalty imposed on a country during a geopolitical conflict',
+        meanings_vi: ['lệnh trừng phạt'],
+        collocations: ['economic sanctions'],
         source_title: "The World's Most Ignored War Explained",
         tags: [],
       })
-    ).toBe('society');
+    ).toBe('law_politics');
 
     expect(
       inferPrimaryTopic({
@@ -54,7 +55,43 @@ describe('SmartCategoryService', () => {
         source_title: '',
         tags: ['IELTS'],
       })
-    ).toBe('academic');
+    ).toBe('reasoning');
+
+    expect(
+      inferPrimaryTopic({
+        ...base,
+        term: 'mitigate',
+        definition_en: 'Make something less severe, harmful, or painful',
+        meanings_vi: ['giảm nhẹ', 'giảm thiểu'],
+        collocations: ['mitigate the impact'],
+        source_title: '',
+        tags: ['IELTS'],
+      })
+    ).toBe('change_impact');
+
+    expect(
+      inferPrimaryTopic({
+        ...base,
+        term: 'resilient',
+        definition_en: 'Able to recover quickly from difficult conditions',
+        meanings_vi: ['kiên cường', 'bền bỉ'],
+        collocations: ['resilient mindset'],
+        source_title: '',
+        tags: [],
+      })
+    ).toBe('behavior');
+
+    expect(
+      inferPrimaryTopic({
+        ...base,
+        term: 'articulate',
+        definition_en: 'Express an idea or feeling fluently and coherently',
+        meanings_vi: ['diễn đạt rõ ràng'],
+        collocations: ['articulate an argument'],
+        source_title: '',
+        tags: [],
+      })
+    ).toBe('communication');
   });
 
   it('builds smart CEFR, topic, and phrase groups accurately', () => {
