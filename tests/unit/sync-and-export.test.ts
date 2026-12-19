@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { STARTER_ITEMS, STARTER_SET, STARTER_SET_ITEMS } from '@/core/data/starter-pack';
 import { mergeProgressRecords, mergeVocabularyItems } from '@/core/services/SyncService';
+import { toV2RemoteSessionPayload } from '@/infrastructure/database/remote/repositories';
 import {
   buildJsonBackup,
   exportItemsToCsv,
@@ -38,6 +39,42 @@ describe('SyncService conflict resolution', () => {
       updated_at: '2026-12-19T12:00:00Z',
     };
     expect(mergeVocabularyItems(local, remote).deleted_at).toBe('2026-12-19T12:00:00Z');
+  });
+
+  it('maps PracticeSession strictly to allowed v2 remote columns', () => {
+    const payload = toV2RemoteSessionPayload(
+      {
+        id: 'sess_123',
+        mode_override: 'adaptive',
+        queue: [{ itemId: 'item_1', mode: 'active_recall' }],
+        index: 3,
+        correct: 2,
+        wrong: 1,
+        total_time_ms: 4520.6,
+        total_questions: 5,
+        completed: false,
+        status: 'active',
+        started_at: '2026-12-19T09:00:00Z',
+        updated_at: '2026-12-19T09:05:00Z',
+      },
+      'user-uuid-1'
+    );
+    expect(payload).toEqual({
+      id: 'sess_123',
+      user_id: 'user-uuid-1',
+      mode_override: 'adaptive',
+      started_at: '2026-12-19T09:00:00Z',
+      completed_at: null,
+      total_questions: 5,
+      correct_count: 2,
+      wrong_count: 1,
+      duration_ms: 4521,
+      status: 'active',
+    });
+    expect(payload).not.toHaveProperty('queue');
+    expect(payload).not.toHaveProperty('index');
+    expect(payload).not.toHaveProperty('completed');
+    expect(payload).not.toHaveProperty('updated_at');
   });
 });
 

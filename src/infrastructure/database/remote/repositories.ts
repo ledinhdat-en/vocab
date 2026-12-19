@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { VocabularyItem } from '@/core/domain/vocabulary';
 import type { CommunityPack, CommunityPackItemSnapshot, VocabularySet, VocabularySetItem } from '@/core/domain/collection';
-import type { PracticeLog, UserProgress } from '@/core/domain/progress';
+import type { PracticeLog, PracticeSession, UserProgress } from '@/core/domain/progress';
 import { normalizeRawVocabularyItem } from '@/core/schemas/vocabulary.schema';
 import { isSchemaMissingError } from '@/core/utils/errors';
 import { uid } from '@/core/utils/id';
@@ -55,6 +55,27 @@ export function toLegacyRemoteItemPayload(item: VocabularyItem): Record<string, 
     tags: item.tags,
     difficulty: item.difficulty,
     created_at: item.created_at,
+  };
+}
+
+export function toV2RemoteSessionPayload(session: PracticeSession, userId: string): Record<string, unknown> {
+  const validStatus =
+    session.status === 'active' || session.status === 'completed' || session.status === 'abandoned'
+      ? session.status
+      : session.completed
+        ? 'completed'
+        : 'active';
+  return {
+    id: session.id,
+    user_id: userId,
+    mode_override: session.mode_override || null,
+    started_at: session.started_at || new Date().toISOString(),
+    completed_at: session.completed_at || null,
+    total_questions: Math.max(0, Math.round(Number(session.total_questions) || 0)),
+    correct_count: Math.max(0, Math.round(Number(session.correct) || 0)),
+    wrong_count: Math.max(0, Math.round(Number(session.wrong) || 0)),
+    duration_ms: Math.max(0, Math.round(Number(session.total_time_ms) || 0)),
+    status: validStatus,
   };
 }
 
@@ -200,6 +221,40 @@ export class RemoteVocabularyRepository {
     });
     const { error } = await this.client.from('user_progress').upsert(rows, { onConflict: 'user_id,item_id' });
     if (error) throw error;
+  }
+
+  async upsertSessions(sessions: PracticeSession[], userId: string, schemaMode: DetectedSchemaMode): Promise<void> {
+    if (!sessions.length || schemaMode !== 'v2') return;
+    // Deduplicate by session id, keeping the latest snapshot in order
+    const byId = new Map<string, PracticeSession>();
+    for (const s of sessions) {
+      if (s?.id) byId.set(s.id, s);
+    }
+    const rows = Array.from(byId.values()).map((s) => toV2RemoteSessionPayload(s, userId));
+    for (let i = 0; i < rows.length; i += 200) {
+      const { error } = await this.client
+        .from('practice_sessions')
+        .upsert(rows.slice(i, i + 200), { onConflict: 'id' });
+      if (error) throw error;
+    }
+  }
+
+  async fetchExistingSessionIds(ids: string[], userId: string): Promise<Set<string>> {
+    const existing = new Set<string>();
+    const unique = Array.from(new Set(ids.filter(Boolean)));
+    for (let i = 0; i < unique.length; i += 100) {
+      const chunk = unique.slice(i, i + 100);
+      const { data, error } = await this.client
+        .from('practice_sessions')
+        .select('id')
+        .eq('user_id', userId)
+        .in('id', chunk);
+      if (error) throw error;
+      for (const row of (data || []) as { id: string }[]) {
+        existing.add(String(row.id));
+      }
+    }
+    return existing;
   }
 
   async appendPracticeLogs(logs: PracticeLog[], userId: string, schemaMode: DetectedSchemaMode): Promise<void> {

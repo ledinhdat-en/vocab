@@ -1,5 +1,5 @@
 import type { VocabularyItem } from '@/core/domain/vocabulary';
-import type { UserProgress, PracticeLog } from '@/core/domain/progress';
+import type { UserProgress, PracticeLog, PracticeSession } from '@/core/domain/progress';
 import type { VocabularySet, VocabularySetItem } from '@/core/domain/collection';
 import type { SyncStateSnapshot } from '@/core/domain/sync';
 import { VocabularyRepository } from '@/infrastructure/database/local/vocabulary.repository';
@@ -132,6 +132,16 @@ export class SyncService {
     await this.emit();
   }
 
+  async queueSessionUpsert(session: PracticeSession): Promise<void> {
+    await this.queueRepo.enqueue({
+      entity_type: 'session',
+      entity_id: session.id,
+      operation: 'upsert',
+      payload: session as unknown as Record<string, unknown>,
+    });
+    await this.emit();
+  }
+
   async queueProgressAndLog(progress: UserProgress, log: PracticeLog): Promise<void> {
     await this.queueRepo.enqueue({
       entity_type: 'progress',
@@ -146,6 +156,61 @@ export class SyncService {
       payload: log as unknown as Record<string, unknown>,
     });
     await this.emit();
+  }
+
+  private async pushLogsWithSessions(
+    logs: PracticeLog[],
+    userId: string,
+    schemaMode: DetectedSchemaMode,
+    remote: RemoteVocabularyRepository,
+    alreadyPushedSessionIds: Set<string>
+  ): Promise<void> {
+    if (!logs.length) return;
+    let payloadLogs = logs;
+
+    if (schemaMode === 'v2') {
+      const neededIds = Array.from(
+        new Set(
+          logs
+            .map((l) => l.session_id)
+            .filter((id): id is string => Boolean(id) && !alreadyPushedSessionIds.has(id!))
+        )
+      );
+
+      if (neededIds.length > 0) {
+        const localSessions = await this.progressRepo.getAllSessions();
+        const localById = new Map(localSessions.map((s) => [s.id, s]));
+        const foundLocal: PracticeSession[] = [];
+        const missingLocalIds: string[] = [];
+
+        for (const id of neededIds) {
+          const found = localById.get(id);
+          if (found) foundLocal.push(found);
+          else missingLocalIds.push(id);
+        }
+
+        if (foundLocal.length > 0) {
+          await remote.upsertSessions(foundLocal, userId, schemaMode);
+          for (const s of foundLocal) alreadyPushedSessionIds.add(s.id);
+        }
+
+        if (missingLocalIds.length > 0) {
+          const remoteExisting = await remote.fetchExistingSessionIds(missingLocalIds, userId);
+          for (const id of remoteExisting) alreadyPushedSessionIds.add(id);
+          const orphanIds = new Set(missingLocalIds.filter((id) => !remoteExisting.has(id)));
+          if (orphanIds.size > 0) {
+            payloadLogs = logs.map((l) =>
+              l.session_id && orphanIds.has(l.session_id) ? { ...l, session_id: null } : l
+            );
+          }
+        }
+      }
+    }
+
+    // Upload logs in idempotent chunks of 200 (never silently dropping older logs)
+    for (let i = 0; i < payloadLogs.length; i += 200) {
+      await remote.appendPracticeLogs(payloadLogs.slice(i, i + 200), userId, schemaMode);
+    }
   }
 
   async retryFailedAndSync(): Promise<{ ok: boolean; error?: string }> {
@@ -257,12 +322,26 @@ export class SyncService {
           );
         });
 
+        const pushedSessionIds = new Set<string>();
+        const sessionMuts = byType<PracticeSession>('session');
+        await processGroup(sessionMuts, async () => {
+          const sessions = sessionMuts.map((m) => m.payload as unknown as PracticeSession);
+          await remote.upsertSessions(sessions, user.id, schemaMode);
+          if (schemaMode === 'v2') {
+            for (const s of sessions) {
+              if (s?.id) pushedSessionIds.add(s.id);
+            }
+          }
+        });
+
         const logMuts = byType<PracticeLog>('log');
         await processGroup(logMuts, async () => {
-          await remote.appendPracticeLogs(
+          await this.pushLogsWithSessions(
             logMuts.map((m) => m.payload as unknown as PracticeLog),
             user.id,
-            schemaMode
+            schemaMode,
+            remote,
+            pushedSessionIds
           );
         });
       } else if (opts?.forceFullPush) {
@@ -270,16 +349,19 @@ export class SyncService {
         const localSets = await this.vocabRepo.getAllSets(true);
         const localLinks = await this.vocabRepo.getAllSetLinks();
         const localProg = await this.progressRepo.getAllProgress();
+        const localSessions = await this.progressRepo.getAllSessions();
         const localLogs = await this.progressRepo.getAllLogs();
 
         await remote.upsertItems(localItems, user.id, schemaMode);
         await remote.upsertSets(localSets, user.id, schemaMode);
         await remote.upsertSetLinks(localLinks, user.id, schemaMode);
         await remote.upsertProgress(localProg, user.id, schemaMode);
-        // Upload logs in idempotent chunks of 200 (never silently dropping older logs)
-        for (let i = 0; i < localLogs.length; i += 200) {
-          await remote.appendPracticeLogs(localLogs.slice(i, i + 200), user.id, schemaMode);
+        const pushedSessionIds = new Set<string>();
+        if (localSessions.length && schemaMode === 'v2') {
+          await remote.upsertSessions(localSessions, user.id, schemaMode);
+          for (const s of localSessions) pushedSessionIds.add(s.id);
         }
+        await this.pushLogsWithSessions(localLogs, user.id, schemaMode, remote, pushedSessionIds);
       }
 
       // 2. Pull remote state & merge cleanly with conflict resolution

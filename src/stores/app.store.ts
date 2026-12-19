@@ -556,6 +556,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       updated_at: new Date().toISOString(),
     };
     await progressRepo.saveSession(s);
+    await syncService.queueSessionUpsert(s);
     set((state) => {
       const idx = state.sessions.findIndex((x) => x.id === s.id);
       const next = [...state.sessions];
