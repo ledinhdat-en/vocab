@@ -509,7 +509,7 @@ export class RemoteVocabularyRepository {
     schemaMode: DetectedSchemaMode;
   }): Promise<string> {
     if (!params.items.length) throw new Error('Chọn ít nhất 1 từ để chia sẻ.');
-    if (params.items.length > 300) throw new Error('Mỗi bộ chia sẻ tối đa 300 từ.');
+    if (params.items.length > 1000) throw new Error('Mỗi bộ chia sẻ tối đa 1000 từ.');
 
     const now = new Date().toISOString();
     if (params.schemaMode === 'v2') {
@@ -532,8 +532,12 @@ export class RemoteVocabularyRepository {
         position,
         item_data: toSnapshot(it),
       }));
-      const { error: itemsErr } = await this.client.from('community_pack_items').insert(snapshotRows);
-      if (itemsErr) throw itemsErr;
+      for (let i = 0; i < snapshotRows.length; i += 200) {
+        const { error: itemsErr } = await this.client
+          .from('community_pack_items')
+          .insert(snapshotRows.slice(i, i + 200));
+        if (itemsErr) throw itemsErr;
+      }
       return packId;
     }
 

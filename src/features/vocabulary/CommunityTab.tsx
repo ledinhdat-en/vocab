@@ -102,7 +102,7 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
     }
     setPubTitle(`Bộ từ của @${getUsername()}`);
     setPubDesc('');
-    setSelectedIds(new Set(items.slice(0, 50).map((i) => i.id)));
+    setSelectedIds(new Set(items.map((i) => i.id)));
     setPublishOpen(true);
   };
 
@@ -274,8 +274,23 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
             placeholder="Mô tả ngắn gọn về chủ đề, trình độ..."
           />
           <div className="space-y-1.5">
-            <div className="text-xs text-text-secondary">
-              Chọn từ chia sẻ ({selectedIds.size}/{items.length})
+            <div className="flex items-center justify-between gap-2 text-xs text-text-secondary">
+              <span>
+                {t.vocabulary.selectToShare} ({selectedIds.size}/{items.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedIds.size === items.length) {
+                    setSelectedIds(new Set());
+                  } else {
+                    setSelectedIds(new Set(items.map((i) => i.id)));
+                  }
+                }}
+                className="font-medium text-primary hover:underline"
+              >
+                {selectedIds.size === items.length ? t.vocabulary.deselectAll : t.vocabulary.selectAll}
+              </button>
             </div>
             <div className="max-h-56 overflow-y-auto border border-border rounded-[10px] divide-y divide-border">
               {items.map((it) => {
