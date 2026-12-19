@@ -23,6 +23,7 @@ import {
 import { getSupabaseClient } from '@/infrastructure/database/remote/supabase';
 import { syncService } from '@/core/services/SyncService';
 import { createCollection } from '@/core/services/VocabularyService';
+import { findDuplicateSetGroups, normalizeSetTitle } from '@/core/services/SmartCategoryService';
 import { buildJsonBackup, type ParsedImportData } from '@/core/services/ExportService';
 import { generateUuid } from '@/core/utils/id';
 import { getErrorMessage } from '@/core/utils/errors';
@@ -174,6 +175,7 @@ export interface AppState {
   createSet: (title: string, description?: string, source?: string) => Promise<VocabularySet>;
   updateSet: (set: VocabularySet) => Promise<void>;
   deleteSet: (setId: string) => Promise<void>;
+  mergeDuplicateSets: () => Promise<{ mergedGroups: number; removedSets: number }>;
   toggleItemInSet: (setId: string, itemId: string, include: boolean) => Promise<void>;
 
   // Practice persistence
@@ -493,8 +495,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     let targetSetId = collectionId ?? null;
 
     if (newCollectionTitle && newCollectionTitle.trim()) {
-      const created = await get().createSet(newCollectionTitle.trim(), '', 'AI Studio');
-      targetSetId = created.id;
+      const normalized = normalizeSetTitle(newCollectionTitle);
+      const existingSet = get().sets.find(
+        (s) => !s.deleted_at && normalizeSetTitle(s.title) === normalized
+      );
+      if (existingSet) {
+        targetSetId = existingSet.id;
+      } else {
+        const created = await get().createSet(newCollectionTitle.trim(), '', 'AI Studio');
+        targetSetId = created.id;
+      }
     }
 
     const now = new Date().toISOString();
@@ -551,6 +561,60 @@ export const useAppStore = create<AppState>((set, get) => ({
       await syncService.queueSetUpsert(deleted);
     }
     await get().refreshFromLocal();
+  },
+
+  mergeDuplicateSets: async () => {
+    const allSets = get().sets;
+    const allLinks = get().setLinks;
+    const groups = findDuplicateSetGroups(allSets);
+    if (!groups.length) return { mergedGroups: 0, removedSets: 0 };
+
+    const countBySet = new Map<string, number>();
+    const linksBySet = new Map<string, Set<string>>();
+    for (const l of allLinks) {
+      countBySet.set(l.set_id, (countBySet.get(l.set_id) || 0) + 1);
+      const bucket = linksBySet.get(l.set_id) || new Set<string>();
+      bucket.add(l.item_id);
+      linksBySet.set(l.set_id, bucket);
+    }
+
+    const now = new Date().toISOString();
+    let removedSets = 0;
+
+    for (const group of groups) {
+      // Keep the largest set (tie-break by oldest created_at so canonical starter sets stay)
+      const sorted = [...group].sort((a, b) => {
+        const diff = (countBySet.get(b.id) || 0) - (countBySet.get(a.id) || 0);
+        if (diff !== 0) return diff;
+        return (a.created_at || '').localeCompare(b.created_at || '');
+      });
+      const keeper = sorted[0]!;
+      const keeperItems = linksBySet.get(keeper.id) || new Set<string>();
+
+      for (const dup of sorted.slice(1)) {
+        const dupItems = linksBySet.get(dup.id) || new Set<string>();
+        for (const itemId of dupItems) {
+          if (!keeperItems.has(itemId)) {
+            const addedLink = await vocabRepo.addItemToSet(keeper.id, itemId);
+            await syncService.queueSetLink(addedLink, 'upsert');
+            keeperItems.add(itemId);
+          }
+          await vocabRepo.removeItemFromSet(dup.id, itemId);
+          await syncService.queueSetLink(
+            { set_id: dup.id, item_id: itemId, position: 0, added_at: now },
+            'delete'
+          );
+        }
+        const deleted = await vocabRepo.softDeleteSet(dup.id);
+        if (deleted) {
+          await syncService.queueSetUpsert(deleted);
+          removedSets += 1;
+        }
+      }
+    }
+
+    await get().refreshFromLocal();
+    return { mergedGroups: groups.length, removedSets };
   },
 
   toggleItemInSet: async (setId, itemId, include) => {

@@ -24,6 +24,14 @@ import { useUIStore } from '@/stores/ui.store';
 import { AudioEngine } from '@/features/practice/AudioEngine';
 import { normalizeVietnamese } from '@/core/utils/normalize';
 import { getItemIdsForSet } from '@/core/services/VocabularyService';
+import {
+  CEFR_LEVELS,
+  TOPIC_IDS,
+  isSmartFilter,
+  matchesSmartFilter,
+  type CefrLevel,
+  type TopicId,
+} from '@/core/services/SmartCategoryService';
 import { CollectionsTab } from './CollectionsTab';
 import { CommunityTab } from './CommunityTab';
 import { ImportExportModal } from './ImportExportModal';
@@ -101,9 +109,14 @@ export function VocabularyPage() {
   const filtered = useMemo(() => {
     const q = debouncedQuery.trim().toLowerCase();
     const qVi = normalizeVietnamese(debouncedQuery);
-    const colIds = collectionFilter !== 'all' ? getItemIdsForSet(collectionFilter, setLinks) : null;
+    const useSmart = isSmartFilter(collectionFilter);
+    const colIds =
+      collectionFilter !== 'all' && !useSmart
+        ? getItemIdsForSet(collectionFilter, setLinks)
+        : null;
 
     const list = items.filter((item) => {
+      if (useSmart && !matchesSmartFilter(item, collectionFilter)) return false;
       if (colIds && !colIds.has(item.id)) return false;
       const p = progressMap[item.id];
       const st = p?.status || 'new';
@@ -148,6 +161,20 @@ export function VocabularyPage() {
     return Array.from(s).sort();
   }, [items]);
 
+  const activeFilterLabel = useMemo(() => {
+    if (collectionFilter === 'all') return null;
+    if (collectionFilter.startsWith('cefr:')) {
+      const lvl = collectionFilter.slice(5) as CefrLevel;
+      return `${lvl} · ${t.vocabulary.cefrLabels[lvl]}`;
+    }
+    if (collectionFilter.startsWith('topic:')) {
+      const topic = collectionFilter.slice(6) as TopicId;
+      return t.vocabulary.topicLabels[topic];
+    }
+    if (collectionFilter === 'type:phrases') return t.vocabulary.phrasesLabel;
+    return sets.find((s) => s.id === collectionFilter)?.title || null;
+  }, [collectionFilter, sets, t]);
+
   const switchTab = (next: VocabTab) => {
     setTab(next);
     setSearchParams({ tab: next });
@@ -161,7 +188,7 @@ export function VocabularyPage() {
           {(
             [
               { id: 'mine', label: `${t.vocabulary.tabs.mine} (${items.length})` },
-              { id: 'collections', label: `${t.vocabulary.tabs.collections} (${sets.length})` },
+              { id: 'collections', label: t.vocabulary.tabs.collections },
               { id: 'community', label: t.vocabulary.tabs.community },
             ] as const
           ).map((t) => (
@@ -208,12 +235,29 @@ export function VocabularyPage() {
       {tab === 'mine' ? (
         <div className="space-y-4">
           {/* Compact KPI bar */}
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-text-secondary">
-            <span>{t.vocabulary.kpiTotal}: <strong className="text-text-primary font-mono">{counts.total}</strong></span>
-            <span>{t.common.status.new}: <strong className="text-text-primary font-mono">{counts.newCount}</strong></span>
-            <span>{t.common.status.learning}: <strong className="text-primary font-mono">{counts.learning}</strong></span>
-            <span>{t.common.status.known}: <strong className="text-success font-mono">{counts.known}</strong></span>
-            <span>{t.vocabulary.kpiDue}: <strong className="text-warning font-mono">{counts.due}</strong></span>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-text-secondary">
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+              <span>{t.vocabulary.kpiTotal}: <strong className="text-text-primary font-mono">{counts.total}</strong></span>
+              <span>{t.common.status.new}: <strong className="text-text-primary font-mono">{counts.newCount}</strong></span>
+              <span>{t.common.status.learning}: <strong className="text-primary font-mono">{counts.learning}</strong></span>
+              <span>{t.common.status.known}: <strong className="text-success font-mono">{counts.known}</strong></span>
+              <span>{t.vocabulary.kpiDue}: <strong className="text-warning font-mono">{counts.due}</strong></span>
+            </div>
+            {activeFilterLabel ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setCollectionFilter('all');
+                  setPage(1);
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary-soft text-primary text-xs font-medium hover:opacity-85 transition-ui"
+              >
+                <span>
+                  {t.vocabulary.activeFilterPrefix}: {activeFilterLabel}
+                </span>
+                <span aria-hidden="true">×</span>
+              </button>
+            ) : null}
           </div>
 
           {/* Search & Filters (collapsible on mobile so word list stays above the fold) */}
@@ -280,14 +324,35 @@ export function VocabularyPage() {
                     setPage(1);
                   }}
                   className="sm:col-span-2"
-                  aria-label="Lọc theo collection"
+                  aria-label="Lọc theo phân loại"
                 >
                   <option value="all">{t.vocabulary.allCollections}</option>
-                  {sets.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.title}
-                    </option>
-                  ))}
+                  <optgroup label={t.vocabulary.filterGroupCefr}>
+                    {CEFR_LEVELS.map((lvl) => (
+                      <option key={lvl} value={`cefr:${lvl}`}>
+                        {lvl} · {t.vocabulary.cefrLabels[lvl]}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label={t.vocabulary.filterGroupTopics}>
+                    {TOPIC_IDS.map((topic) => (
+                      <option key={topic} value={`topic:${topic}`}>
+                        {t.vocabulary.topicLabels[topic]}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label={t.vocabulary.filterGroupTypes}>
+                    <option value="type:phrases">{t.vocabulary.phrasesLabel}</option>
+                  </optgroup>
+                  {sets.length > 0 ? (
+                    <optgroup label={t.vocabulary.filterGroupSets}>
+                      {sets.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.title}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ) : null}
                 </Select>
                 <Select
                   value={sortBy}
@@ -343,14 +408,35 @@ export function VocabularyPage() {
                     setPage(1);
                   }}
                   className="h-10"
-                  aria-label="Lọc theo collection"
+                  aria-label="Lọc theo phân loại"
                 >
                   <option value="all">{t.vocabulary.allCollections}</option>
-                  {sets.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.title}
-                    </option>
-                  ))}
+                  <optgroup label={t.vocabulary.filterGroupCefr}>
+                    {CEFR_LEVELS.map((lvl) => (
+                      <option key={lvl} value={`cefr:${lvl}`}>
+                        {lvl} · {t.vocabulary.cefrLabels[lvl]}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label={t.vocabulary.filterGroupTopics}>
+                    {TOPIC_IDS.map((topic) => (
+                      <option key={topic} value={`topic:${topic}`}>
+                        {t.vocabulary.topicLabels[topic]}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label={t.vocabulary.filterGroupTypes}>
+                    <option value="type:phrases">{t.vocabulary.phrasesLabel}</option>
+                  </optgroup>
+                  {sets.length > 0 ? (
+                    <optgroup label={t.vocabulary.filterGroupSets}>
+                      {sets.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.title}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ) : null}
                 </Select>
                 <Select
                   value={sortBy}

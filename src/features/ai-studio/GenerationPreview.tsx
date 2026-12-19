@@ -30,7 +30,8 @@ export function GenerationPreview({
 }) {
   const sets = useAppStore((s) => s.sets);
   const { t } = useI18n();
-  const [targetSetId, setTargetSetId] = useState<string>('__new__');
+  // Default to smart auto-classification instead of spawning duplicate sets on every AI run
+  const [targetSetId, setTargetSetId] = useState<string>('');
   const [newSetTitle, setNewSetTitle] = useState(defaultSetTitle);
   const [editingTempId, setEditingTempId] = useState<string | null>(null);
   const [regenTempId, setRegenTempId] = useState<string | null>(null);
@@ -240,10 +241,10 @@ export function GenerationPreview({
           <Select
             value={targetSetId}
             onChange={(e) => setTargetSetId(e.target.value)}
-            className="w-52"
+            className="w-60"
           >
+            <option value="">{t.aiStudio.previewAutoClassify}</option>
             <option value="__new__">{t.aiStudio.previewNewCollection}</option>
-            <option value="">({t.common.none})</option>
             {sets.map((s) => (
               <option key={s.id} value={s.id}>
                 {t.aiStudio.previewIntoCollection}: {s.title}
