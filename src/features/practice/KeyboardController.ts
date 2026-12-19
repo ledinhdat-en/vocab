@@ -20,6 +20,7 @@ export interface PracticeKeyHandlerOptions {
  * - Blocks choice selection during feedback phase
  */
 export function handlePracticeKeyDown(e: KeyboardEvent, opts: PracticeKeyHandlerOptions): void {
+  if (e.defaultPrevented) return;
   if (e.isComposing || e.keyCode === 229) return;
   if (opts.modalOpen) return;
   if (opts.phase === 'idle') return;

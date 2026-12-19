@@ -445,13 +445,6 @@ export function PracticePage() {
                   value={phase === 'feedback' && lastResult ? lastResult.userAnswer : textInput}
                   disabled={phase === 'feedback'}
                   onChange={(e) => setTextInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing) return;
-                    if (e.key === 'Enter' && !e.repeat && phase === 'answering') {
-                      e.preventDefault();
-                      submitTextInput(textInput);
-                    }
-                  }}
                   autoComplete="off"
                   autoCorrect="off"
                   autoCapitalize="off"
