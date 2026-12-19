@@ -197,6 +197,7 @@ export interface AppState {
 
 let unsubSync: (() => void) | null = null;
 let authListenerBound = false;
+let windowListenersBound = false;
 
 export const useAppStore = create<AppState>((set, get) => ({
   initialized: false,
@@ -277,6 +278,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         unsubSync = syncService.subscribe((syncState) => {
           set({ syncState });
         });
+        syncService.setOnDataSynced(() => {
+          void get().refreshFromLocal();
+        });
       }
 
       const client = getSupabaseClient();
@@ -286,17 +290,29 @@ export const useAppStore = create<AppState>((set, get) => ({
           set({ user: data.session.user });
           const snap = await syncService.getSnapshot();
           set({ syncState: snap });
+          // Automatically sync on startup; retry previously stuck items once so upgrades self-heal
+          if (typeof navigator === 'undefined' || navigator.onLine) {
+            if (snap.failedCount > 0) {
+              void get().retrySync();
+            } else {
+              void get().triggerSync(false);
+            }
+          }
         }
         if (!authListenerBound) {
           authListenerBound = true;
-          client.auth.onAuthStateChange((_event, session) => {
+          client.auth.onAuthStateChange((event, session) => {
             set({ user: session?.user ?? null });
             void syncService.getSnapshot().then((snap) => set({ syncState: snap }));
+            if (event === 'SIGNED_IN' && session?.user) {
+              syncService.scheduleAutoSync(250);
+            }
           });
         }
       }
 
-      if (typeof window !== 'undefined') {
+      if (typeof window !== 'undefined' && !windowListenersBound) {
+        windowListenersBound = true;
         window.addEventListener('online', () => {
           set({ isOnline: true });
           if (get().user) {
@@ -304,6 +320,21 @@ export const useAppStore = create<AppState>((set, get) => ({
           }
         });
         window.addEventListener('offline', () => set({ isOnline: false }));
+        window.addEventListener('focus', () => {
+          if (get().user && get().isOnline) {
+            syncService.scheduleAutoSync(400);
+          }
+        });
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible' && get().user && get().isOnline) {
+            void get().triggerSync(false);
+          }
+        });
+        window.setInterval(() => {
+          if (document.visibilityState === 'visible' && get().user && get().isOnline) {
+            void get().triggerSync(false);
+          }
+        }, 45_000);
       }
 
       set({ initialized: true, initError: null });
@@ -591,6 +622,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   signOut: async () => {
+    syncService.cancelAutoSync();
     const client = getSupabaseClient();
     if (client) await client.auth.signOut();
     // Clear session-only API keys on sign-out for privacy

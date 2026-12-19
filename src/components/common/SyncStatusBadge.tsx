@@ -1,6 +1,7 @@
 import { Cloud, CloudOff, Loader2, AlertTriangle, Check } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAppStore } from '@/stores/app.store';
+import { useUIStore } from '@/stores/ui.store';
 import { useI18n } from '@/core/i18n/useI18n';
 
 export function SyncStatusBadge() {
@@ -8,6 +9,8 @@ export function SyncStatusBadge() {
   const user = useAppStore((s) => s.user);
   const isOnline = useAppStore((s) => s.isOnline);
   const syncState = useAppStore((s) => s.syncState);
+  const retrySync = useAppStore((s) => s.retrySync);
+  const pushToast = useUIStore((s) => s.pushToast);
   const { t } = useI18n();
 
   let label: string = t.sync.local;
@@ -39,9 +42,20 @@ export function SyncStatusBadge() {
     icon = <Check className="w-3.5 h-3.5 text-success" />;
   }
 
+  const handleClick = () => {
+    if (syncState.status === 'error' && user && isOnline) {
+      void retrySync().then((res) => {
+        if (res.ok) pushToast(t.sync.synced, 'success');
+        else pushToast(res.error || t.sync.error, 'error');
+      });
+      return;
+    }
+    navigate('/settings?tab=account');
+  };
+
   return (
     <button
-      onClick={() => navigate('/settings?tab=sync')}
+      onClick={handleClick}
       title={syncState.lastError || label}
       className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full bg-surface-secondary border border-border text-xs font-medium text-text-secondary hover:text-text-primary transition-ui"
     >

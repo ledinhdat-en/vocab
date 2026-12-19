@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   User,
-  RefreshCw,
   Palette,
   Dumbbell,
   Volume2,
@@ -16,7 +15,6 @@ import {
 } from 'lucide-react';
 import { PageContainer } from '@/components/layout/PageContainer';
 import { Button } from '@/components/ui/Button';
-import { Badge } from '@/components/ui/Badge';
 import { Input, Select } from '@/components/ui/Input';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { useAppStore } from '@/stores/app.store';
@@ -25,7 +23,6 @@ import { APP_CONFIG } from '@/app/app-config';
 import { PRACTICE_MODES } from '@/core/domain/practice';
 import type { AIProviderType, ThemePreference, TimerPreset } from '@/core/domain/settings';
 import { usernameToEmail } from '@/core/utils/normalize';
-import { formatDateTime } from '@/core/utils/date';
 import { getErrorMessage } from '@/core/utils/errors';
 import { AudioEngine } from '@/features/practice/AudioEngine';
 import { aiService } from '@/infrastructure/ai/AIService';
@@ -41,7 +38,6 @@ import {
 
 type SettingsSection =
   | 'account'
-  | 'sync'
   | 'appearance'
   | 'practice'
   | 'audio'
@@ -51,7 +47,6 @@ type SettingsSection =
 
 const SECTION_IDS: { id: SettingsSection; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'account', icon: User },
-  { id: 'sync', icon: RefreshCw },
   { id: 'appearance', icon: Palette },
   { id: 'practice', icon: Dumbbell },
   { id: 'audio', icon: Volume2 },
@@ -84,11 +79,6 @@ export function SettingsPage() {
   const signIn = useAppStore((s) => s.signIn);
   const signUp = useAppStore((s) => s.signUp);
   const signOut = useAppStore((s) => s.signOut);
-
-  const syncState = useAppStore((s) => s.syncState);
-  const isOnline = useAppStore((s) => s.isOnline);
-  const triggerSync = useAppStore((s) => s.triggerSync);
-  const retrySync = useAppStore((s) => s.retrySync);
 
   const settings = useAppStore((s) => s.settings);
   const updateSetting = useAppStore((s) => s.updateSetting);
@@ -239,83 +229,6 @@ export function SettingsPage() {
                   <p className="text-[11px] text-text-secondary">{t.settings.realEmailHint}</p>
                 </div>
               )}
-            </section>
-          ) : null}
-
-          {active === 'sync' ? (
-            <section className="bg-surface border border-border rounded-card p-6 space-y-4">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <h2 className="text-base font-semibold">{t.settings.syncTitle}</h2>
-                  <p className="text-xs text-text-secondary">{t.settings.syncDesc}</p>
-                </div>
-                <Badge
-                  tone={
-                    syncState.status === 'synced'
-                      ? 'success'
-                      : syncState.status === 'error'
-                        ? 'danger'
-                        : syncState.status === 'pending'
-                          ? 'warning'
-                          : 'neutral'
-                  }
-                >
-                  {t.sync[syncState.status]}
-                </Badge>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div className="p-3 rounded-[9px] bg-surface-secondary">
-                  <div className="text-text-secondary">{t.settings.network}</div>
-                  <div className="font-semibold mt-0.5">
-                    {isOnline ? t.settings.online : t.settings.offline}
-                  </div>
-                </div>
-                <div className="p-3 rounded-[9px] bg-surface-secondary">
-                  <div className="text-text-secondary">{t.settings.pendingQueue}</div>
-                  <div className="font-mono font-semibold mt-0.5">{syncState.pendingCount}</div>
-                </div>
-              </div>
-
-              <div className="text-xs text-text-secondary">
-                {t.settings.lastSynced}:{' '}
-                <span className="font-mono text-text-primary">
-                  {syncState.lastSyncedAt ? formatDateTime(syncState.lastSyncedAt) : t.settings.neverSynced}
-                </span>
-              </div>
-
-              {syncState.lastError ? (
-                <div className="p-3 rounded-[9px] bg-danger-soft border border-danger/30 text-xs text-danger">
-                  {syncState.lastError}
-                </div>
-              ) : null}
-
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  variant="primary"
-                  disabled={!user || syncState.status === 'syncing'}
-                  onClick={async () => {
-                    const res = await triggerSync(true);
-                    if (res.ok) pushToast(t.sync.synced, 'success');
-                    else pushToast(res.error || t.sync.error, 'error');
-                  }}
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  {t.settings.syncNow}
-                </Button>
-                {syncState.failedCount > 0 ? (
-                  <Button
-                    variant="secondary"
-                    onClick={async () => {
-                      const res = await retrySync();
-                      if (res.ok) pushToast(t.sync.synced, 'success');
-                      else pushToast(res.error || t.sync.error, 'error');
-                    }}
-                  >
-                    {t.settings.retryFailed} ({syncState.failedCount})
-                  </Button>
-                ) : null}
-              </div>
             </section>
           ) : null}
 

@@ -53,10 +53,41 @@ export class SyncService {
   private lastSyncedAt: string | null = null;
   private lastError: string | null = null;
   private listeners = new Set<(state: SyncStateSnapshot) => void>();
+  private autoSyncTimer: ReturnType<typeof setTimeout> | null = null;
+  private needsFollowUpSync = false;
+  private onDataSynced: (() => void) | null = null;
 
   subscribe(listener: (state: SyncStateSnapshot) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  setOnDataSynced(cb: (() => void) | null): void {
+    this.onDataSynced = cb;
+  }
+
+  cancelAutoSync(): void {
+    if (this.autoSyncTimer !== null) {
+      clearTimeout(this.autoSyncTimer);
+      this.autoSyncTimer = null;
+    }
+    this.needsFollowUpSync = false;
+  }
+
+  scheduleAutoSync(delayMs = 700): void {
+    if (typeof window === 'undefined') return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    if (this.isSyncing) {
+      this.needsFollowUpSync = true;
+      return;
+    }
+    if (this.autoSyncTimer !== null) {
+      clearTimeout(this.autoSyncTimer);
+    }
+    this.autoSyncTimer = setTimeout(() => {
+      this.autoSyncTimer = null;
+      void this.syncNow();
+    }, delayMs);
   }
 
   private async emit(overrideStatus?: SyncStateSnapshot['status']): Promise<SyncStateSnapshot> {
@@ -100,6 +131,7 @@ export class SyncService {
       payload: item as unknown as Record<string, unknown>,
     });
     await this.emit();
+    this.scheduleAutoSync();
   }
 
   async queueItemDelete(item: VocabularyItem): Promise<void> {
@@ -110,6 +142,7 @@ export class SyncService {
       payload: item as unknown as Record<string, unknown>,
     });
     await this.emit();
+    this.scheduleAutoSync();
   }
 
   async queueSetUpsert(set: VocabularySet): Promise<void> {
@@ -120,6 +153,7 @@ export class SyncService {
       payload: set as unknown as Record<string, unknown>,
     });
     await this.emit();
+    this.scheduleAutoSync();
   }
 
   async queueSetLink(link: VocabularySetItem, op: 'upsert' | 'delete' = 'upsert'): Promise<void> {
@@ -130,6 +164,7 @@ export class SyncService {
       payload: link as unknown as Record<string, unknown>,
     });
     await this.emit();
+    this.scheduleAutoSync();
   }
 
   async queueSessionUpsert(session: PracticeSession): Promise<void> {
@@ -140,6 +175,7 @@ export class SyncService {
       payload: session as unknown as Record<string, unknown>,
     });
     await this.emit();
+    this.scheduleAutoSync();
   }
 
   async queueProgressAndLog(progress: UserProgress, log: PracticeLog): Promise<void> {
@@ -156,6 +192,7 @@ export class SyncService {
       payload: log as unknown as Record<string, unknown>,
     });
     await this.emit();
+    this.scheduleAutoSync();
   }
 
   private async pushLogsWithSessions(
@@ -220,7 +257,14 @@ export class SyncService {
   }
 
   async syncNow(opts?: { forceFullPush?: boolean }): Promise<{ ok: boolean; error?: string }> {
-    if (this.isSyncing) return { ok: false, error: 'Đang đồng bộ.' };
+    if (this.isSyncing) {
+      this.needsFollowUpSync = true;
+      return { ok: false, error: 'Đang đồng bộ.' };
+    }
+    if (this.autoSyncTimer !== null) {
+      clearTimeout(this.autoSyncTimer);
+      this.autoSyncTimer = null;
+    }
     const client = getSupabaseClient();
     if (!client) {
       this.lastError = 'Supabase chưa được cấu hình.';
@@ -412,13 +456,26 @@ export class SyncService {
       this.lastSyncedAt = new Date().toISOString();
       this.lastError = null;
       this.isSyncing = false;
-      await this.emit(counts.pending + counts.failed + counts.attention === 0 ? 'synced' : 'pending');
+      const remainingActive = counts.pending + counts.failed;
+      await this.emit(remainingActive + counts.attention === 0 ? 'synced' : 'pending');
+      this.onDataSynced?.();
+
+      if (this.needsFollowUpSync) {
+        this.needsFollowUpSync = false;
+        this.scheduleAutoSync(150);
+      } else if (remainingActive > 0) {
+        this.scheduleAutoSync(2500);
+      }
       return { ok: true };
     } catch (err) {
       const msg = getErrorMessage(err, 'Đồng bộ thất bại.');
       this.lastError = msg;
       this.isSyncing = false;
       await this.emit('error');
+      const counts = await this.queueRepo.getCounts().catch(() => ({ pending: 0, failed: 0, attention: 0 }));
+      if (!isAuthError(err) && !isSchemaMissingError(err) && counts.failed > 0) {
+        this.scheduleAutoSync(5000);
+      }
       return { ok: false, error: msg };
     }
   }
