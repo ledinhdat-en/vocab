@@ -21,6 +21,7 @@ export interface AIRequest {
   temperature?: number;
   maxTokens?: number;
   rawText?: boolean;
+  jsonMode?: boolean;
   cacheKey?: string | null;
   userScope?: string;
   youtubeUrl?: string;
@@ -65,6 +66,7 @@ export interface AICandidateItem {
   antonyms: string[];
   collocations: string[];
   examples: { en: string; vi: string; blank?: string }[];
+  original_sentence: string;
   tags: string[];
   difficulty: number;
   selected: boolean;

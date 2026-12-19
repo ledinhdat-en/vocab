@@ -41,6 +41,54 @@ export interface AIBatchGenerationResult {
   fromCache: boolean;
 }
 
+function isIncompleteVocabularyItem(item: VocabularyItem): boolean {
+  const hasPlaceholderMeaning =
+    !item.meanings_vi.length ||
+    (item.meanings_vi.length === 1 && /^\(chưa/i.test(item.meanings_vi[0]!.trim()));
+  return hasPlaceholderMeaning || !item.ipa.trim() || item.examples.length === 0;
+}
+
+/**
+ * Unwraps accidental JSON wrappers or markdown fences if a provider enforces JSON mode
+ * on plain-text explanation tasks.
+ */
+export function cleanExplanationText(raw: string): string {
+  const stripped = String(raw || '')
+    .replace(/^```(?:json|markdown|text)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  if (!stripped) return '';
+
+  if (stripped.startsWith('{') && stripped.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(stripped) as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const directKeys = ['explanation', 'text', 'content', 'answer', 'message', 'result'];
+        for (const k of directKeys) {
+          if (typeof parsed[k] === 'string' && (parsed[k] as string).trim()) {
+            return (parsed[k] as string).trim();
+          }
+        }
+        const lines: string[] = [];
+        for (const [, val] of Object.entries(parsed)) {
+          if (typeof val === 'string' && val.trim()) {
+            lines.push(val.trim());
+          } else if (Array.isArray(val)) {
+            for (const sub of val) {
+              if (typeof sub === 'string' && sub.trim()) lines.push(`• ${sub.trim()}`);
+            }
+          }
+        }
+        if (lines.length > 0) return lines.join('\n\n');
+      }
+    } catch {
+      // Keep raw stripped text
+    }
+  }
+
+  return stripped;
+}
+
 export class AIService {
   private readonly cache = new AIRequestCache();
   private readonly historyRepo = new AIHistoryRepository();
@@ -78,6 +126,9 @@ export class AIService {
     cfg: AIRuntimeConfig;
     existingItems: VocabularyItem[];
     youtubeUrl?: string;
+    skipCache?: boolean;
+    recordHistory?: boolean;
+    temperature?: number;
     signal?: AbortSignal;
     onStage?: (stage: string) => void;
   }): Promise<AIBatchGenerationResult> {
@@ -96,9 +147,11 @@ export class AIService {
     const inputHash = hashString(params.rawInputForHash);
     const historyId = uid('aih');
 
-    onStage?.('Đang chuẩn bị dữ liệu đầu vào...');
+    onStage?.('Đang chuẩn bị dữ liệu...');
 
-    const cached = this.cache.get<{ rawText: string; usageText: string; model: string }>(cacheKey);
+    const cached = params.skipCache
+      ? null
+      : this.cache.get<{ rawText: string; usageText: string; model: string }>(cacheKey);
     let rawText = '';
     let usageText = '';
     let modelUsed = model;
@@ -107,11 +160,11 @@ export class AIService {
     try {
       if (cached) {
         rawText = cached.rawText;
-        usageText = `Từ bộ nhớ đệm · ${cached.model}`;
+        usageText = `Cache · ${cached.model}`;
         modelUsed = cached.model;
         fromCache = true;
       } else {
-        onStage?.('Đang gọi AI provider...');
+        onStage?.('Đang gọi AI...');
         const adapter = this.createAdapter(cfg);
         const res = await adapter.generate(
           {
@@ -122,6 +175,8 @@ export class AIService {
             schemaVersion: AI_SCHEMA_VERSION,
             model,
             rawText: true,
+            jsonMode: true,
+            temperature: params.temperature,
             youtubeUrl: params.youtubeUrl,
             signal: params.signal,
           },
@@ -133,14 +188,15 @@ export class AIService {
         this.cache.set(cacheKey, { rawText, usageText, model: modelUsed });
       }
 
-      onStage?.('Đang kiểm tra schema & ngữ nghĩa...');
+      onStage?.('Đang kiểm tra dữ liệu...');
       const { items, droppedCount } = parseAndValidateAIJson(rawText);
 
-      onStage?.('Đang kiểm tra trùng lặp...');
       const candidates: AICandidateItem[] = items.map((item) => {
         const warnings = runSemanticValidation(item);
         const dupes = detectDuplicates(item.term, item.pos, params.existingItems);
         const primaryDupe = dupes[0];
+        const autoSelectDupe = primaryDupe ? isIncompleteVocabularyItem(primaryDupe.item) : false;
+
         return {
           tempId: uid('cand'),
           term: item.term,
@@ -153,10 +209,15 @@ export class AIService {
           synonyms: item.synonyms,
           antonyms: item.antonyms,
           collocations: item.collocations,
-          examples: item.examples.map((e) => ({ en: e.en, vi: e.vi || '', blank: e.blank || item.term })),
-          tags: item.tags.length ? item.tags : ['IELTS'],
+          examples: item.examples.map((e) => ({
+            en: e.en,
+            vi: e.vi || '',
+            blank: e.blank || item.term,
+          })),
+          original_sentence: item.original_sentence?.trim() || '',
+          tags: item.tags.length ? item.tags : ['B2', 'Academic'],
           difficulty: item.difficulty ?? 3,
-          selected: !primaryDupe,
+          selected: primaryDupe ? autoSelectDupe : true,
           validationWarnings: warnings,
           isDuplicate: Boolean(primaryDupe),
           duplicateReason: primaryDupe?.reason,
@@ -164,22 +225,24 @@ export class AIService {
         };
       });
 
-      const entry: AIGenerationHistoryEntry = {
-        id: historyId,
-        task_type: taskType,
-        input_title: params.inputTitle.slice(0, 120),
-        input_hash: inputHash,
-        provider: cfg.provider,
-        model: modelUsed,
-        prompt_version: params.promptVersion,
-        status: 'success',
-        generated_count: candidates.length,
-        saved_count: 0,
-        created_at: new Date().toISOString(),
-      };
-      await this.historyRepo.add(entry);
+      if (params.recordHistory !== false) {
+        const entry: AIGenerationHistoryEntry = {
+          id: historyId,
+          task_type: taskType,
+          input_title: params.inputTitle.slice(0, 120),
+          input_hash: inputHash,
+          provider: cfg.provider,
+          model: modelUsed,
+          prompt_version: params.promptVersion,
+          status: 'success',
+          generated_count: candidates.length,
+          saved_count: 0,
+          created_at: new Date().toISOString(),
+        };
+        await this.historyRepo.add(entry);
+      }
 
-      onStage?.('Sẵn sàng để xem lại!');
+      onStage?.('Hoàn tất!');
       return {
         historyId,
         candidates,
@@ -190,72 +253,92 @@ export class AIService {
         fromCache,
       };
     } catch (err) {
-      const cancelled = err instanceof DOMException && err.name === 'AbortError';
-      await this.historyRepo.add({
-        id: historyId,
-        task_type: taskType,
-        input_title: params.inputTitle.slice(0, 120),
-        input_hash: inputHash,
-        provider: cfg.provider,
-        model: modelUsed,
-        prompt_version: params.promptVersion,
-        status: cancelled ? 'cancelled' : 'error',
-        generated_count: 0,
-        saved_count: 0,
-        error_message: getErrorMessage(err),
-        created_at: new Date().toISOString(),
-      });
+      const cancelled =
+        (err instanceof DOMException && err.name === 'AbortError') ||
+        (err instanceof Error && err.name === 'AbortError');
+      if (params.recordHistory !== false) {
+        await this.historyRepo.add({
+          id: historyId,
+          task_type: taskType,
+          input_title: params.inputTitle.slice(0, 120),
+          input_hash: inputHash,
+          provider: cfg.provider,
+          model: modelUsed,
+          prompt_version: params.promptVersion,
+          status: cancelled ? 'cancelled' : 'error',
+          generated_count: 0,
+          saved_count: 0,
+          error_message: cancelled ? 'Cancelled' : getErrorMessage(err),
+          created_at: new Date().toISOString(),
+        });
+      }
       throw err;
     }
   }
 
-  async enrichSingleWord(
-    term: string,
-    context: string | undefined,
-    cfg: AIRuntimeConfig,
-    existingItems: VocabularyItem[],
-    onStage?: (stage: string) => void
-  ): Promise<AIBatchGenerationResult> {
-    if (!term.trim()) throw new Error('Vui lòng nhập từ hoặc cụm từ.');
-    return this.runVocabTask({
-      taskType: 'quick_enrichment',
-      inputTitle: term.trim(),
-      systemPrompt: resolveSystemPrompt('quick_enrichment', cfg.customSystemPrompts),
-      userPrompt: PROMPTS.quickEnrichment.buildUser(term, context),
-      rawInputForHash: `${term}::${context || ''}`,
-      promptVersion: PROMPTS.quickEnrichment.version,
-      cfg,
-      existingItems,
-      onStage,
-    });
-  }
-
   async generateFromWordList(
     rawList: string,
-    title: string,
     cfg: AIRuntimeConfig,
     existingItems: VocabularyItem[],
-    onStage?: (stage: string) => void
+    opts?: { title?: string; contextHint?: string; signal?: AbortSignal; onStage?: (stage: string) => void }
   ): Promise<AIBatchGenerationResult> {
     const tokens = rawList
       .split(/[\n,;]+/)
       .map((s) => s.trim())
       .filter(Boolean);
-    if (!tokens.length) throw new Error('Vui lòng nhập ít nhất 1 từ vựng.');
+    if (!tokens.length) throw new Error('Vui lòng nhập ít nhất 1 từ hoặc cụm từ.');
     if (tokens.length > APP_CONFIG.aiLimits.maxWordsBatch) {
       throw new Error(`Mỗi lượt tối đa ${APP_CONFIG.aiLimits.maxWordsBatch} từ để đảm bảo chất lượng.`);
     }
+    const label =
+      opts?.title?.trim() ||
+      (tokens.length <= 3 ? tokens.join(', ') : `${tokens.slice(0, 3).join(', ')} (+${tokens.length - 3})`);
     return this.runVocabTask({
       taskType: 'word_list_generation',
-      inputTitle: title || 'Word List',
+      inputTitle: label,
       systemPrompt: resolveSystemPrompt('word_list_generation', cfg.customSystemPrompts),
-      userPrompt: PROMPTS.wordListGeneration.buildUser(tokens.join('\n')),
-      rawInputForHash: tokens.join('\n'),
+      userPrompt: PROMPTS.wordListGeneration.buildUser(tokens.join('\n'), opts?.contextHint),
+      rawInputForHash: `${tokens.join('\n')}::${opts?.contextHint || ''}`,
       promptVersion: PROMPTS.wordListGeneration.version,
       cfg,
       existingItems,
-      onStage,
+      signal: opts?.signal,
+      onStage: opts?.onStage,
     });
+  }
+
+  /**
+   * Regenerates a single candidate fresh (always bypasses cache and preserves context).
+   */
+  async regenerateCandidate(
+    term: string,
+    contextHint: string | undefined,
+    cfg: AIRuntimeConfig,
+    existingItems: VocabularyItem[],
+    signal?: AbortSignal
+  ): Promise<AICandidateItem | null> {
+    const clean = term.trim();
+    if (!clean) return null;
+    const res = await this.runVocabTask({
+      taskType: 'word_list_generation',
+      inputTitle: clean,
+      systemPrompt: resolveSystemPrompt('word_list_generation', cfg.customSystemPrompts),
+      userPrompt: PROMPTS.wordListGeneration.buildUser(clean, contextHint),
+      rawInputForHash: `regen::${clean}::${contextHint || ''}`,
+      promptVersion: PROMPTS.wordListGeneration.version,
+      cfg,
+      existingItems,
+      skipCache: true,
+      recordHistory: false,
+      temperature: 0.5,
+      signal,
+    });
+    const cand = res.candidates[0];
+    if (!cand) return null;
+    if (contextHint && !cand.original_sentence) {
+      cand.original_sentence = contextHint;
+    }
+    return cand;
   }
 
   async extractFromPassage(
@@ -263,7 +346,8 @@ export class AIService {
     title: string,
     cfg: AIRuntimeConfig,
     existingItems: VocabularyItem[],
-    onStage?: (stage: string) => void
+    onStage?: (stage: string) => void,
+    signal?: AbortSignal
   ): Promise<AIBatchGenerationResult> {
     const clean = passage.trim();
     if (clean.length < 30) throw new Error('Đoạn văn quá ngắn (cần tối thiểu 30 ký tự).');
@@ -272,13 +356,14 @@ export class AIService {
     }
     return this.runVocabTask({
       taskType: 'passage_extraction',
-      inputTitle: title || 'IELTS Passage',
+      inputTitle: title.trim() || clean.slice(0, 48),
       systemPrompt: resolveSystemPrompt('passage_extraction', cfg.customSystemPrompts),
       userPrompt: PROMPTS.passageExtraction.buildUser(clean),
       rawInputForHash: clean,
       promptVersion: PROMPTS.passageExtraction.version,
       cfg,
       existingItems,
+      signal,
       onStage,
     });
   }
@@ -288,20 +373,22 @@ export class AIService {
     title: string,
     cfg: AIRuntimeConfig,
     existingItems: VocabularyItem[],
-    onStage?: (stage: string) => void
+    onStage?: (stage: string) => void,
+    signal?: AbortSignal
   ): Promise<AIBatchGenerationResult> {
     const clean = transcript.trim();
-    if (clean.length < 30) throw new Error('Nội dung transcript quá ngắn (cần tối thiểu 30 ký tự).');
+    if (clean.length < 30) throw new Error('Nội dung phụ đề quá ngắn (cần tối thiểu 30 ký tự).');
     const bounded = clean.slice(0, APP_CONFIG.aiLimits.maxPassageChars);
     return this.runVocabTask({
       taskType: 'transcript_extraction',
-      inputTitle: title || 'Transcript Import',
+      inputTitle: title.trim() || bounded.slice(0, 48),
       systemPrompt: resolveSystemPrompt('transcript_extraction', cfg.customSystemPrompts),
       userPrompt: PROMPTS.transcriptExtraction.buildUser(bounded),
       rawInputForHash: bounded,
       promptVersion: PROMPTS.transcriptExtraction.version,
       cfg,
       existingItems,
+      signal,
       onStage,
     });
   }
@@ -311,7 +398,8 @@ export class AIService {
     title: string,
     cfg: AIRuntimeConfig,
     existingItems: VocabularyItem[],
-    onStage?: (stage: string) => void
+    onStage?: (stage: string) => void,
+    signal?: AbortSignal
   ): Promise<AIBatchGenerationResult> {
     if (cfg.provider === 'private_deepinfra') {
       throw new Error(
@@ -323,12 +411,13 @@ export class AIService {
       inputTitle: title || 'YouTube Video',
       systemPrompt: resolveSystemPrompt('transcript_extraction', cfg.customSystemPrompts),
       userPrompt:
-        'Listen to the attached public YouTube video and extract high-value B2-C2 English vocabulary, phrasal verbs, idioms, and collocations with accurate context sentences from the video.',
+        'Listen to the attached public YouTube video and extract high-value B2-C2 English vocabulary, phrasal verbs, idioms, and collocations. Include the exact spoken sentence from the video in original_sentence.',
       rawInputForHash: `youtube::${canonicalUrl}`,
       promptVersion: PROMPTS.transcriptExtraction.version,
       cfg,
       existingItems,
       youtubeUrl: canonicalUrl,
+      signal,
       onStage,
     });
   }
@@ -336,7 +425,8 @@ export class AIService {
   async transcribeYouTubeVideo(
     canonicalUrl: string,
     cfg: AIRuntimeConfig,
-    onStage?: (stage: string) => void
+    onStage?: (stage: string) => void,
+    signal?: AbortSignal
   ): Promise<{ text: string; model: string; usageText: string }> {
     if (cfg.provider === 'private_deepinfra') {
       throw new Error(
@@ -356,9 +446,11 @@ export class AIService {
         schemaVersion: '1.0',
         model: this.getModelForProvider(cfg),
         rawText: true,
+        jsonMode: true,
         youtubeUrl: canonicalUrl,
         temperature: 0.1,
         maxTokens: 4000,
+        signal,
       },
       z.string()
     );
@@ -399,16 +491,23 @@ export class AIService {
         promptVersion: PROMPTS.explainWord.version,
         schemaVersion: '1.0',
         rawText: true,
-        temperature: 0.4,
+        jsonMode: false,
+        temperature: 0.35,
         maxTokens: 900,
       },
       z.string()
     );
-    return res.rawText || res.data;
+    return cleanExplanationText(res.rawText || res.data);
   }
 
   async explainMistake(
-    params: { term: string; expected: string; learnerAnswer: string; mode: string },
+    params: {
+      term: string;
+      expected: string;
+      learnerAnswer: string;
+      mode: string;
+      questionContext?: string;
+    },
     cfg: AIRuntimeConfig
   ): Promise<string> {
     const adapter = this.createAdapter(cfg);
@@ -420,17 +519,19 @@ export class AIService {
           params.term,
           params.expected,
           params.learnerAnswer,
-          params.mode
+          params.mode,
+          params.questionContext
         ),
         promptVersion: PROMPTS.explainMistake.version,
         schemaVersion: '1.0',
         rawText: true,
+        jsonMode: false,
         temperature: 0.3,
         maxTokens: 600,
       },
       z.string()
     );
-    return res.rawText || res.data;
+    return cleanExplanationText(res.rawText || res.data);
   }
 
   async markHistorySaved(historyId: string, savedCount: number): Promise<void> {

@@ -97,7 +97,8 @@ async function callGemini(
   prompt: string,
   systemInstruction?: string,
   timeoutMs = UPSTREAM_TIMEOUT_MS,
-  youtubeUrl?: string
+  youtubeUrl?: string,
+  jsonMode = true
 ): Promise<Response> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const parts: Record<string, unknown>[] = [];
@@ -107,7 +108,7 @@ async function callGemini(
   parts.push({ text: prompt });
   const body: Record<string, unknown> = {
     contents: [{ role: "user", parts }],
-    generationConfig: { responseMimeType: "application/json" },
+    ...(jsonMode ? { generationConfig: { responseMimeType: "application/json" } } : {}),
   };
   if (systemInstruction) {
     body.systemInstruction = { parts: [{ text: systemInstruction }] };
@@ -201,6 +202,10 @@ Deno.serve(async (req) => {
     const requestedRaw = String(payload.model || DEFAULT_MODEL).trim();
     const requestedModel = ALLOWED_MODELS.has(requestedRaw) ? requestedRaw : DEFAULT_MODEL;
     const taskType = String(payload.task_type || "general").slice(0, 60);
+    const jsonMode =
+      payload.json_mode !== false &&
+      taskType !== "explain_word" &&
+      taskType !== "explain_mistake";
     const hasRawYoutube = payload.youtube_url !== undefined && payload.youtube_url !== null && String(payload.youtube_url).trim() !== "";
     const youtubeUrl = hasRawYoutube ? normalizeYouTubeUrl(payload.youtube_url) : undefined;
     if (hasRawYoutube && !youtubeUrl) {
@@ -284,7 +289,8 @@ Deno.serve(async (req) => {
             prompt,
             system,
             youtubeUrl ? UPSTREAM_VIDEO_TIMEOUT_MS : UPSTREAM_TIMEOUT_MS,
-            youtubeUrl || undefined
+            youtubeUrl || undefined,
+            jsonMode
           );
         } catch (err) {
           const isTimeout = err instanceof Error && err.name === "AbortError";

@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { AlertTriangle, Sparkles, Plus, ExternalLink } from 'lucide-react';
+import { AlertTriangle, Plus, ExternalLink } from 'lucide-react';
 import { Modal } from '@/components/ui/Dialog';
 import { Button } from '@/components/ui/Button';
 import { Input, Select } from '@/components/ui/Input';
@@ -20,7 +19,6 @@ export function QuickAddModal() {
   const sets = useAppStore((s) => s.sets);
   const saveItem = useAppStore((s) => s.saveItem);
   const toggleItemInSet = useAppStore((s) => s.toggleItemInSet);
-  const navigate = useNavigate();
   const { t } = useI18n();
 
   const [term, setTerm] = useState('');
@@ -33,17 +31,17 @@ export function QuickAddModal() {
     if (open) {
       setTerm(initialTerm || '');
       setMeaning('');
-      setCollectionId(sets[0]?.id || '');
+      setCollectionId('');
       setSourceTitle('');
     }
-  }, [open, initialTerm, sets]);
+  }, [open, initialTerm]);
 
   const duplicates = useMemo(
     () => (term.trim() ? detectDuplicates(term, undefined, items) : []),
     [term, items]
   );
 
-  const handleAdd = async (goEnrich: boolean) => {
+  const handleAdd = async () => {
     const clean = term.trim();
     if (!clean) {
       pushToast(t.quickAdd.termRequired, 'warning');
@@ -65,9 +63,6 @@ export function QuickAddModal() {
       await saveItem(newItem, collectionId ? [collectionId] : []);
       pushToast(t.quickAdd.savedToast, 'success');
       closeQuickAdd();
-      if (goEnrich) {
-        navigate(`/ai-studio?tab=enrich&term=${encodeURIComponent(clean)}`);
-      }
     } finally {
       setSaving(false);
     }
@@ -86,7 +81,7 @@ export function QuickAddModal() {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          void handleAdd(false);
+          void handleAdd();
         }}
         className="p-5 space-y-4"
       >
@@ -185,9 +180,8 @@ export function QuickAddModal() {
         </div>
 
         <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-border">
-          <Button variant="secondary" disabled={saving} onClick={() => void handleAdd(true)}>
-            <Sparkles className="w-3.5 h-3.5 text-primary" />
-            {t.quickAdd.addAndEnrich}
+          <Button variant="secondary" onClick={closeQuickAdd}>
+            {t.common.cancel}
           </Button>
           <Button type="submit" variant="primary" disabled={saving}>
             <Plus className="w-3.5 h-3.5" />

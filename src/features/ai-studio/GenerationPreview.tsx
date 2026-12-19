@@ -2,10 +2,37 @@ import { useState } from 'react';
 import { AlertTriangle, Check, Trash2, Save, Pencil, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
-import { Input, Select } from '@/components/ui/Input';
+import { Input, Select, Textarea } from '@/components/ui/Input';
 import type { AICandidateItem } from '@/core/domain/ai';
+import type { VocabularyItem } from '@/core/domain/vocabulary';
+import { inferCefrLevel, inferPrimaryTopic } from '@/core/services/SmartCategoryService';
 import { useAppStore } from '@/stores/app.store';
 import { useI18n } from '@/core/i18n/useI18n';
+
+function toPreviewVocabStub(c: AICandidateItem): VocabularyItem {
+  return {
+    id: c.tempId,
+    term: c.term,
+    normalized_term: c.term.toLowerCase(),
+    item_type: c.item_type,
+    pos: c.pos,
+    ipa: c.ipa,
+    meanings_vi: c.meanings_vi,
+    definition_en: c.definition_en,
+    accepted_answers: c.accepted_answers,
+    synonyms: c.synonyms,
+    antonyms: c.antonyms,
+    collocations: c.collocations,
+    examples: c.examples,
+    tags: c.tags,
+    difficulty: c.difficulty,
+    original_sentence: c.original_sentence || null,
+    ai_generated: true,
+    revision: 1,
+    created_at: '',
+    updated_at: '',
+  };
+}
 
 export function GenerationPreview({
   candidates,
@@ -30,13 +57,13 @@ export function GenerationPreview({
 }) {
   const sets = useAppStore((s) => s.sets);
   const { t } = useI18n();
-  // Default to smart auto-classification instead of spawning duplicate sets on every AI run
   const [targetSetId, setTargetSetId] = useState<string>('');
   const [newSetTitle, setNewSetTitle] = useState(defaultSetTitle);
   const [editingTempId, setEditingTempId] = useState<string | null>(null);
   const [regenTempId, setRegenTempId] = useState<string | null>(null);
 
   const selectedCount = candidates.filter((c) => c.selected).length;
+  const allSelected = candidates.length > 0 && selectedCount === candidates.length;
 
   const updateOne = (tempId: string, patch: Partial<AICandidateItem>) => {
     onChangeCandidates(candidates.map((c) => (c.tempId === tempId ? { ...c, ...patch } : c)));
@@ -55,22 +82,22 @@ export function GenerationPreview({
               {t.aiStudio.previewTitle} ({selectedCount}/{candidates.length})
             </h3>
             {usageText ? <Badge tone="primary">{usageText}</Badge> : null}
-            {droppedCount > 0 ? (
-              <Badge tone="warning">-{droppedCount}</Badge>
-            ) : null}
+            {droppedCount > 0 ? <Badge tone="warning">-{droppedCount}</Badge> : null}
           </div>
           <p className="text-xs text-text-secondary">{t.aiStudio.previewDesc}</p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <Button
             size="sm"
             variant="ghost"
             onClick={() =>
-              onChangeCandidates(candidates.map((c) => ({ ...c, selected: !c.isDuplicate })))
+              onChangeCandidates(
+                candidates.map((c) => ({ ...c, selected: allSelected ? !c.isDuplicate : true }))
+              )
             }
           >
-            {t.aiStudio.previewSelectNew}
+            {allSelected ? t.aiStudio.previewSelectNew : t.aiStudio.previewSelectAll}
           </Button>
           <Button size="sm" variant="secondary" onClick={onCancel}>
             {t.aiStudio.previewDiscard}
@@ -79,9 +106,13 @@ export function GenerationPreview({
       </div>
 
       {/* Candidate rows */}
-      <div className="divide-y divide-border max-h-[55vh] overflow-y-auto">
+      <div className="divide-y divide-border max-h-[60vh] overflow-y-auto">
         {candidates.map((c) => {
           const isEditing = editingTempId === c.tempId;
+          const stub = toPreviewVocabStub(c);
+          const cefr = inferCefrLevel(stub);
+          const topic = inferPrimaryTopic(stub);
+
           return (
             <div key={c.tempId} className="p-4 space-y-2.5">
               <div className="flex items-start gap-3">
@@ -89,7 +120,7 @@ export function GenerationPreview({
                   type="checkbox"
                   checked={c.selected}
                   onChange={() => updateOne(c.tempId, { selected: !c.selected })}
-                  aria-label={`Chọn ${c.term}`}
+                  aria-label={c.term}
                   className="mt-1 rounded accent-primary"
                 />
                 <div className="flex-1 min-w-0 space-y-1.5">
@@ -100,11 +131,29 @@ export function GenerationPreview({
                         onChange={(e) => updateOne(c.tempId, { term: e.target.value })}
                         placeholder="Term"
                       />
-                      <Input
-                        value={c.ipa}
-                        onChange={(e) => updateOne(c.tempId, { ipa: e.target.value })}
-                        placeholder="IPA /.../"
-                      />
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <Input
+                          value={c.ipa}
+                          onChange={(e) => updateOne(c.tempId, { ipa: e.target.value })}
+                          placeholder="/ipa/"
+                        />
+                        <Input
+                          value={c.pos}
+                          onChange={(e) => updateOne(c.tempId, { pos: e.target.value })}
+                          placeholder="POS"
+                        />
+                        <Select
+                          value={String(c.difficulty)}
+                          onChange={(e) =>
+                            updateOne(c.tempId, { difficulty: Number(e.target.value) })
+                          }
+                        >
+                          <option value="2">B1 (2)</option>
+                          <option value="3">B2 (3)</option>
+                          <option value="4">C1 (4)</option>
+                          <option value="5">C2 (5)</option>
+                        </Select>
+                      </div>
                       <Input
                         value={c.meanings_vi.join(', ')}
                         onChange={(e) =>
@@ -115,13 +164,14 @@ export function GenerationPreview({
                               .filter(Boolean),
                           })
                         }
-                        placeholder="Nghĩa tiếng Việt"
+                        placeholder="Nghĩa tiếng Việt (cách nhau dấu phẩy)"
                         className="sm:col-span-2"
                       />
                       <Input
-                        value={c.pos}
-                        onChange={(e) => updateOne(c.tempId, { pos: e.target.value })}
-                        placeholder="POS"
+                        value={c.definition_en}
+                        onChange={(e) => updateOne(c.tempId, { definition_en: e.target.value })}
+                        placeholder="English definition"
+                        className="sm:col-span-2"
                       />
                       <Input
                         value={c.collocations.join(', ')}
@@ -134,24 +184,47 @@ export function GenerationPreview({
                           })
                         }
                         placeholder="Collocations"
+                        className="sm:col-span-2"
+                      />
+                      <Textarea
+                        rows={2}
+                        value={c.examples[0]?.en || ''}
+                        onChange={(e) => {
+                          const nextEn = e.target.value;
+                          const prev0 = c.examples[0];
+                          updateOne(c.tempId, {
+                            examples: [
+                              { en: nextEn, vi: prev0?.vi || '', blank: prev0?.blank || c.term },
+                              ...c.examples.slice(1),
+                            ],
+                          });
+                        }}
+                        placeholder="Example sentence (EN)"
+                        className="sm:col-span-2"
                       />
                     </div>
                   ) : (
                     <>
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-semibold text-sm text-text-primary">{c.term}</span>
                         {c.ipa ? (
                           <span className="font-mono text-xs text-text-secondary">{c.ipa}</span>
                         ) : null}
                         {c.pos ? <Badge tone="neutral">{c.pos}</Badge> : null}
+                        <Badge tone="primary">{cefr}</Badge>
+                        <span className="px-2 py-0.5 rounded bg-surface-secondary text-[11px] text-text-secondary">
+                          {t.vocabulary.topicLabels[topic]}
+                        </span>
                         {c.isDuplicate ? (
-                          <Badge tone="warning">
-                            <AlertTriangle className="w-3 h-3" /> {t.aiStudio.previewDuplicate}
+                          <Badge tone={c.selected ? 'primary' : 'warning'}>
+                            {c.selected
+                              ? t.aiStudio.previewUpdateBadge
+                              : t.aiStudio.previewDuplicate}
                           </Badge>
                         ) : null}
                       </div>
-                      <div className="text-xs text-text-primary">
-                        {c.meanings_vi.join(', ') || '(chưa có nghĩa)'}
+                      <div className="text-xs font-medium text-text-primary">
+                        {c.meanings_vi.join(', ') || '—'}
                       </div>
                       {c.definition_en ? (
                         <div className="text-xs text-text-secondary">{c.definition_en}</div>
@@ -168,7 +241,11 @@ export function GenerationPreview({
                           ))}
                         </div>
                       ) : null}
-                      {c.examples[0]?.en ? (
+                      {c.original_sentence ? (
+                        <div className="text-[11px] text-primary/90 bg-primary-soft/60 px-2.5 py-1 rounded">
+                          &ldquo;{c.original_sentence}&rdquo;
+                        </div>
+                      ) : c.examples[0]?.en ? (
                         <div className="text-[11px] italic text-text-secondary">
                           &ldquo;{c.examples[0].en}&rdquo;
                         </div>
@@ -177,7 +254,7 @@ export function GenerationPreview({
                   )}
 
                   {c.isDuplicate && c.duplicateReason ? (
-                    <div className="text-[11px] text-warning">{c.duplicateReason}</div>
+                    <div className="text-[11px] text-text-secondary">{c.duplicateReason}</div>
                   ) : null}
                   {c.validationWarnings.length > 0 ? (
                     <div className="flex flex-wrap gap-1.5 pt-0.5">
@@ -198,7 +275,7 @@ export function GenerationPreview({
                     <Button
                       size="icon"
                       variant="ghost"
-                      title="Regenerate từ này"
+                      aria-label={t.common.refresh}
                       disabled={regenTempId === c.tempId}
                       onClick={async () => {
                         setRegenTempId(c.tempId);
@@ -209,21 +286,27 @@ export function GenerationPreview({
                         }
                       }}
                     >
-                      <RefreshCw className={`w-3.5 h-3.5 ${regenTempId === c.tempId ? 'animate-spin' : ''}`} />
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${regenTempId === c.tempId ? 'animate-spin' : ''}`}
+                      />
                     </Button>
                   ) : null}
                   <Button
                     size="icon"
                     variant="ghost"
-                    title={isEditing ? 'Xong' : 'Sửa inline'}
+                    aria-label={isEditing ? t.common.done : t.common.edit}
                     onClick={() => setEditingTempId(isEditing ? null : c.tempId)}
                   >
-                    {isEditing ? <Check className="w-3.5 h-3.5 text-success" /> : <Pencil className="w-3.5 h-3.5" />}
+                    {isEditing ? (
+                      <Check className="w-3.5 h-3.5 text-success" />
+                    ) : (
+                      <Pencil className="w-3.5 h-3.5" />
+                    )}
                   </Button>
                   <Button
                     size="icon"
                     variant="ghost"
-                    title="Bỏ từ này"
+                    aria-label={t.common.delete}
                     onClick={() => removeOne(c.tempId)}
                   >
                     <Trash2 className="w-3.5 h-3.5 text-text-secondary hover:text-danger" />
@@ -255,7 +338,7 @@ export function GenerationPreview({
             <Input
               value={newSetTitle}
               onChange={(e) => setNewSetTitle(e.target.value)}
-              placeholder="Tên collection mới"
+              placeholder={t.vocabulary.collectionName}
               className="w-56"
             />
           ) : null}

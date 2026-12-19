@@ -57,7 +57,7 @@ export function WordDetailDrawer() {
 
   useEffect(() => {
     setEditing(false);
-    setAiExplanation(null);
+    setAiExplanation(item?.ai_explanation || null);
     if (item) {
       setTerm(item.term);
       setIpa(item.ipa);
@@ -136,8 +136,12 @@ export function WordDetailDrawer() {
     try {
       const text = await aiService.explainWord(item, getAIRuntimeConfig());
       setAiExplanation(text);
+      await saveItem({
+        ...item,
+        ai_explanation: text,
+      });
     } catch (err) {
-      pushToast(getErrorMessage(err, 'Không thể gọi AI giải thích từ.'), 'error');
+      pushToast(getErrorMessage(err, t.common.errorTitle), 'error');
     } finally {
       setExplaining(false);
     }
@@ -346,7 +350,11 @@ export function WordDetailDrawer() {
                   </h4>
                   <Button size="sm" variant="secondary" disabled={explaining} onClick={() => void handleExplainAI()}>
                     <Sparkles className="w-3.5 h-3.5 text-primary" />
-                    {explaining ? t.common.loading : t.vocabulary.detailExplainBtn}
+                    {explaining
+                      ? t.common.loading
+                      : aiExplanation
+                        ? t.vocabulary.detailExplainRefresh
+                        : t.vocabulary.detailExplainBtn}
                   </Button>
                 </div>
                 {aiExplanation ? (

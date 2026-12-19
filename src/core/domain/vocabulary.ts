@@ -57,6 +57,7 @@ export interface VocabularyItem {
   source_type?: SourceType;
   ai_generated: boolean;
   ai_meta?: VocabularyAIMetadata;
+  ai_explanation?: string | null;
   revision: number;
   created_at: string;
   updated_at: string;

@@ -89,6 +89,7 @@ export class EdgeFunctionPoolAdapter implements AIProvider {
           system: request.systemPrompt,
           prompt: request.userPrompt,
           model: request.model || this.model,
+          json_mode: request.jsonMode !== false,
           ...(request.youtubeUrl ? { youtube_url: request.youtubeUrl } : {}),
         },
         request.signal,
@@ -120,6 +121,7 @@ export class EdgeFunctionPoolAdapter implements AIProvider {
         system: 'Return valid JSON only.',
         prompt: 'Return {"ok":true}',
         model: this.model,
+        json_mode: true,
       });
       return {
         ok: true,

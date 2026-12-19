@@ -509,11 +509,18 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     const now = new Date().toISOString();
     const ownerId = get().user?.id ?? null;
-    const prepared = items.map((it) => ({
-      ...it,
-      owner_id: ownerId,
-      updated_at: now,
-    }));
+    const existingById = new Map(get().items.map((i) => [i.id, i]));
+    const prepared = items.map((it) => {
+      const prev = existingById.get(it.id);
+      return {
+        ...it,
+        owner_id: ownerId ?? prev?.owner_id ?? null,
+        ai_explanation: it.ai_explanation ?? prev?.ai_explanation ?? null,
+        revision: prev ? (prev.revision || 1) + 1 : it.revision || 1,
+        created_at: prev ? prev.created_at : it.created_at || now,
+        updated_at: now,
+      };
+    });
 
     await vocabRepo.putItems(prepared);
     for (const it of prepared) {

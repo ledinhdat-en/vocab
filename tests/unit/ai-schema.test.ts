@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseAndValidateAIJson, runSemanticValidation } from '@/core/schemas/ai-output.schema';
 import { getDefaultSystemPrompt, resolveSystemPrompt } from '@/infrastructure/ai/prompts';
 import { AIRequestCache } from '@/infrastructure/ai/AIRequestCache';
+import { cleanExplanationText } from '@/infrastructure/ai/AIService';
 
 describe('AI output schema & semantic validation', () => {
   it('strips markdown fences, validates valid items, and drops invalid entries', () => {
@@ -54,16 +55,26 @@ describe('AI output schema & semantic validation', () => {
     expect(warnings.some((w) => w.includes('accepted_answers'))).toBe(true);
   });
 
-  it('resolves custom system prompts and isolates cache keys per system prompt', () => {
-    expect(resolveSystemPrompt('quick_enrichment', {})).toBe(getDefaultSystemPrompt('quick_enrichment'));
-    expect(resolveSystemPrompt('quick_enrichment', { quick_enrichment: '  Custom IELTS prompt  ' })).toBe('Custom IELTS prompt');
+  it('locks JSON contract onto custom vocab prompts and isolates cache keys per system prompt', () => {
+    expect(resolveSystemPrompt('explain_word', {})).toBe(getDefaultSystemPrompt('explain_word'));
+    expect(resolveSystemPrompt('explain_word', { explain_word: '  Custom coach prompt  ' })).toBe(
+      'Custom coach prompt'
+    );
+
+    // Custom vocabulary instructions never lose the immutable JSON & 14-topic contract
+    const resolvedJson = resolveSystemPrompt('word_list_generation', {
+      word_list_generation: 'Ưu tiên nghĩa kinh tế C1-C2.',
+    });
+    expect(resolvedJson).toContain('Ưu tiên nghĩa kinh tế C1-C2.');
+    expect(resolvedJson).toContain('"items":[');
+    expect(resolvedJson).toContain('original_sentence');
 
     const cache = new AIRequestCache();
     const k1 = cache.buildKey({
       provider: 'pool_gemini',
       model: 'gemini-3.8-flash',
-      taskType: 'quick_enrichment',
-      promptVersion: '2.0.0',
+      taskType: 'word_list_generation',
+      promptVersion: '2.1.0',
       schemaVersion: '2.0',
       input: 'mitigate',
       systemPromptHash: 'aaa',
@@ -71,12 +82,22 @@ describe('AI output schema & semantic validation', () => {
     const k2 = cache.buildKey({
       provider: 'pool_gemini',
       model: 'gemini-3.8-flash',
-      taskType: 'quick_enrichment',
-      promptVersion: '2.0.0',
+      taskType: 'word_list_generation',
+      promptVersion: '2.1.0',
       schemaVersion: '2.0',
       input: 'mitigate',
       systemPromptHash: 'bbb',
     });
     expect(k1).not.toBe(k2);
+  });
+
+  it('unwraps accidental JSON wrappers on plain-text explanation outputs', () => {
+    expect(cleanExplanationText('{"explanation":"Giải thích ngắn gọn dễ hiểu."}')).toBe(
+      'Giải thích ngắn gọn dễ hiểu.'
+    );
+    expect(
+      cleanExplanationText('```json\n{"nuance":"Sắc thái trang trọng.","mistakes":"Hay nhầm giới từ."}\n```')
+    ).toBe('Sắc thái trang trọng.\n\nHay nhầm giới từ.');
+    expect(cleanExplanationText('Văn bản thuần tiếng Việt.')).toBe('Văn bản thuần tiếng Việt.');
   });
 });

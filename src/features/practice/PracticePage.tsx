@@ -239,19 +239,25 @@ export function PracticePage() {
         const expected =
           currentQuestion.mode === 'multiple_choice' || currentQuestion.mode === 'collocation'
             ? currentQuestion.options?.find((o) => o.isCorrect)?.text || currentQuestion.item.term
-            : currentQuestion.item.term;
+            : currentQuestion.mode === 'context'
+              ? currentQuestion.accepted?.[0] || currentQuestion.item.term
+              : currentQuestion.item.term;
+        const questionContext = [currentQuestion.promptTitle, currentQuestion.promptSub]
+          .filter(Boolean)
+          .join(' — ');
         const text = await aiService.explainMistake(
           {
             term: currentQuestion.item.term,
             expected,
             learnerAnswer: lastResult.userAnswer,
             mode: meta.label,
+            questionContext,
           },
           getAIRuntimeConfig()
         );
         setMistakeExplanation(text);
       } catch (err) {
-        pushToast(getErrorMessage(err, 'Không thể gọi AI giải thích lỗi.'), 'error');
+        pushToast(getErrorMessage(err, t.common.errorTitle), 'error');
       } finally {
         setExplainingMistake(false);
       }

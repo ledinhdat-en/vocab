@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { ChevronDown, ChevronUp, RotateCcw, Save, SlidersHorizontal } from 'lucide-react';
+import { useState } from 'react';
+import { ChevronDown, ChevronUp, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Textarea } from '@/components/ui/Input';
@@ -27,7 +27,6 @@ export function SystemPromptEditor({
   const { t } = useI18n();
 
   const taskLabels: Record<EditablePromptTask, string> = {
-    quick_enrichment: t.aiStudio.tabs.enrich,
     word_list_generation: t.aiStudio.tabs.words,
     passage_extraction: t.aiStudio.tabs.passage,
     transcript_extraction: t.aiStudio.tabs.transcript,
@@ -41,33 +40,17 @@ export function SystemPromptEditor({
   const activeText = isCustomized ? savedCustom! : defaultText;
 
   const [expanded, setExpanded] = useState(defaultExpanded);
-  const [draft, setDraft] = useState(activeText);
 
-  useEffect(() => {
-    setDraft(activeText);
-  }, [activeText, task]);
-
-  const dirty = draft.trim() !== activeText.trim();
-  const isJsonTask =
-    task === 'quick_enrichment' ||
-    task === 'word_list_generation' ||
-    task === 'passage_extraction' ||
-    task === 'transcript_extraction';
-
-  const handleSave = () => {
-    const trimmed = draft.trim();
-    if (!trimmed || trimmed === defaultText.trim()) {
+  const handleChange = (nextValue: string) => {
+    if (!nextValue.trim() || nextValue.trim() === defaultText.trim()) {
       resetCustomSystemPrompt(task);
-      pushToast(t.aiStudio.promptDefault, 'info');
       return;
     }
-    setCustomSystemPrompt(task, trimmed);
-    pushToast(t.aiStudio.promptSaveDefault, 'success');
+    setCustomSystemPrompt(task, nextValue);
   };
 
   const handleReset = () => {
     resetCustomSystemPrompt(task);
-    setDraft(defaultText);
     pushToast(t.aiStudio.promptReset, 'info');
   };
 
@@ -86,7 +69,6 @@ export function SystemPromptEditor({
           <Badge tone={isCustomized ? 'primary' : 'neutral'}>
             {isCustomized ? t.aiStudio.promptCustom : t.aiStudio.promptDefault}
           </Badge>
-          {dirty ? <Badge tone="warning">{t.aiStudio.promptUnsaved}</Badge> : null}
         </div>
         {expanded ? (
           <ChevronUp className="w-4 h-4 text-text-secondary shrink-0" />
@@ -96,33 +78,27 @@ export function SystemPromptEditor({
       </button>
 
       {expanded ? (
-        <div className="px-3.5 pb-3.5 pt-2 space-y-2.5 border-t border-border">
-          {isJsonTask ? (
-            <p className="text-[11px] text-warning leading-relaxed">{t.aiStudio.promptJsonNote}</p>
-          ) : null}
+        <div className="px-3.5 pb-3.5 pt-2.5 space-y-2.5 border-t border-border">
+          <p className="text-[11px] text-text-secondary leading-relaxed">
+            {t.aiStudio.promptAutoSavedNote}
+          </p>
           <Textarea
-            rows={compact ? 6 : 8}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
+            rows={compact ? 4 : 5}
+            value={activeText}
+            onChange={(e) => handleChange(e.target.value)}
             className="font-mono text-xs leading-relaxed"
             aria-label={`${t.aiStudio.promptLabel} - ${taskLabels[task]}`}
           />
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[11px] text-text-secondary font-mono">
-              {draft.length} {t.aiStudio.charsLabel}
+              {activeText.length} {t.aiStudio.charsLabel}
             </span>
-            <div className="flex items-center gap-2">
-              {isCustomized || dirty ? (
-                <Button size="sm" variant="ghost" onClick={handleReset}>
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  {t.aiStudio.promptReset}
-                </Button>
-              ) : null}
-              <Button size="sm" variant="primary" disabled={!dirty} onClick={handleSave}>
-                <Save className="w-3.5 h-3.5" />
-                {t.aiStudio.promptSaveDefault}
+            {isCustomized ? (
+              <Button size="sm" variant="ghost" onClick={handleReset}>
+                <RotateCcw className="w-3.5 h-3.5" />
+                {t.aiStudio.promptReset}
               </Button>
-            </div>
+            ) : null}
           </div>
         </div>
       ) : null}

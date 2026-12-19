@@ -34,6 +34,7 @@ export const VocabularyItemSchema = z.object({
     .enum(['passage', 'video', 'book', 'article', 'transcript', 'manual', 'community', 'starter'])
     .optional(),
   ai_generated: z.boolean().default(false),
+  ai_explanation: z.string().max(6000).nullable().optional(),
   revision: z.number().int().min(1).default(1),
   created_at: z.string(),
   updated_at: z.string(),
@@ -133,6 +134,7 @@ export function normalizeRawVocabularyItem(
     source_url: typeof raw.source_url === 'string' ? raw.source_url : null,
     source_type: defaults?.source_type ?? (raw.source_type as VocabularyItem['source_type']) ?? 'manual',
     ai_generated: defaults?.ai_generated ?? Boolean(raw.ai_generated),
+    ai_explanation: typeof raw.ai_explanation === 'string' ? raw.ai_explanation : null,
     revision: Math.max(1, Number(raw.revision) || 1),
     created_at: typeof raw.created_at === 'string' && raw.created_at ? raw.created_at : now,
     updated_at: typeof raw.updated_at === 'string' && raw.updated_at ? raw.updated_at : now,

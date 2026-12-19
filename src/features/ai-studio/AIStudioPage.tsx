@@ -1,6 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Sparkles, Upload, History, AlertTriangle, Settings2, FileText, Link2 } from 'lucide-react';
+import {
+  Sparkles,
+  Upload,
+  History,
+  AlertTriangle,
+  Settings2,
+  FileText,
+  Link2,
+  X,
+  ChevronDown,
+  ChevronUp,
+} from 'lucide-react';
 import { PageContainer } from '@/components/layout/PageContainer';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
@@ -20,17 +31,35 @@ import { GenerationPreview } from './GenerationPreview';
 import { SystemPromptEditor } from './SystemPromptEditor';
 import { useI18n } from '@/core/i18n/useI18n';
 
-type StudioTab = 'enrich' | 'words' | 'passage' | 'transcript' | 'history';
+type StudioTab = 'words' | 'extract' | 'history';
+type ExtractSourceMode = 'passage' | 'transcript';
+
+function resolveInitialRoute(params: URLSearchParams): {
+  tab: StudioTab;
+  extractMode: ExtractSourceMode;
+} {
+  const raw = params.get('tab');
+  if (raw === 'history') return { tab: 'history', extractMode: 'passage' };
+  if (raw === 'passage') return { tab: 'extract', extractMode: 'passage' };
+  if (raw === 'transcript') return { tab: 'extract', extractMode: 'transcript' };
+  if (raw === 'extract') return { tab: 'extract', extractMode: 'passage' };
+  return { tab: 'words', extractMode: 'passage' };
+}
+
+function isAbortError(err: unknown): boolean {
+  return (
+    (err instanceof DOMException && err.name === 'AbortError') ||
+    (err instanceof Error && err.name === 'AbortError')
+  );
+}
 
 export function AIStudioPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialTab = (searchParams.get('tab') as StudioTab) || 'enrich';
-  const [tab, setTab] = useState<StudioTab>(
-    ['enrich', 'words', 'passage', 'transcript', 'history'].includes(initialTab)
-      ? initialTab
-      : 'enrich'
-  );
+  const initial = resolveInitialRoute(searchParams);
+
+  const [tab, setTab] = useState<StudioTab>(initial.tab);
+  const [extractMode, setExtractMode] = useState<ExtractSourceMode>(initial.extractMode);
 
   const items = useAppStore((s) => s.items);
   const aiProvider = useAppStore((s) => s.aiProvider);
@@ -47,16 +76,15 @@ export function AIStudioPage() {
   const { t } = useI18n();
 
   // Inputs
-  const [enrichTerm, setEnrichTerm] = useState(searchParams.get('term') || '');
-  const [enrichContext, setEnrichContext] = useState('');
-  const [wordListInput, setWordListInput] = useState('');
-  const [wordListTitle, setWordListTitle] = useState('AI Word List');
+  const [wordListInput, setWordListInput] = useState(searchParams.get('term') || '');
+  const [wordListContext, setWordListContext] = useState('');
   const [passageInput, setPassageInput] = useState('');
-  const [passageTitle, setPassageTitle] = useState('IELTS Reading Extracted');
+  const [passageTitle, setPassageTitle] = useState('');
   const [transcriptInput, setTranscriptInput] = useState('');
-  const [transcriptTitle, setTranscriptTitle] = useState('Video / Lecture Transcript');
+  const [transcriptTitle, setTranscriptTitle] = useState('');
   const [transcriptUrl, setTranscriptUrl] = useState('');
   const [transcriptMeta, setTranscriptMeta] = useState<string | null>(null);
+  const [showSourceMeta, setShowSourceMeta] = useState(false);
   const [youtubeInput, setYoutubeInput] = useState('');
   const [fetchingYoutube, setFetchingYoutube] = useState(false);
   const [youtubeNotice, setYoutubeNotice] = useState<{
@@ -65,10 +93,13 @@ export function AIStudioPage() {
     videoId: string;
   } | null>(null);
 
-  // Runtime state
+  // Runtime & preview state
   const [running, setRunning] = useState(false);
   const [stageText, setStageText] = useState('');
   const [saving, setSaving] = useState(false);
+  const [inputCollapsed, setInputCollapsed] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+
   const [previewState, setPreviewState] = useState<{
     historyId: string;
     candidates: AICandidateItem[];
@@ -78,16 +109,30 @@ export function AIStudioPage() {
     sourceType: 'passage' | 'transcript' | 'manual';
     sourceTitle: string;
     sourceUrl?: string;
+    contextHint?: string;
   } | null>(null);
 
   useEffect(() => {
     const paramTerm = searchParams.get('term');
-    if (paramTerm) setEnrichTerm(paramTerm);
-    const paramTab = searchParams.get('tab') as StudioTab | null;
-    if (paramTab && ['enrich', 'words', 'passage', 'transcript', 'history'].includes(paramTab)) {
-      setTab(paramTab);
+    if (paramTerm) {
+      setWordListInput(paramTerm);
+      setTab('words');
+      return;
+    }
+    const route = resolveInitialRoute(searchParams);
+    if (searchParams.get('tab')) {
+      setTab(route.tab);
+      if (searchParams.get('tab') === 'passage' || searchParams.get('tab') === 'transcript') {
+        setExtractMode(route.extractMode);
+      }
     }
   }, [searchParams]);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
 
   const needsSessionKey =
     (aiProvider === 'private_gemini' && !sessionGeminiKey) ||
@@ -100,71 +145,107 @@ export function AIStudioPage() {
         ? `Gemini BYOK · ${geminiModel}`
         : `DeepInfra BYOK · ${deepInfraModel}`;
 
+  const beginAbortableRun = (): AbortSignal => {
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    return ctrl.signal;
+  };
+
+  const handleCancelRun = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setRunning(false);
+    setFetchingYoutube(false);
+    setStageText('');
+    pushToast(t.aiStudio.cancelledToast, 'info');
+  };
+
   const changeTab = (next: StudioTab) => {
     setTab(next);
     setPreviewState(null);
+    setInputCollapsed(false);
     setSearchParams({ tab: next });
   };
 
+  const openPreview = (next: NonNullable<typeof previewState>) => {
+    setPreviewState(next);
+    setInputCollapsed(true);
+  };
+
   const handleRun = async () => {
+    const signal = beginAbortableRun();
     setRunning(true);
-    setStageText('Đang chuẩn bị...');
+    setStageText(t.common.loading);
     try {
       const cfg = getAIRuntimeConfig();
-      if (tab === 'enrich') {
-        const res = await aiService.enrichSingleWord(enrichTerm, enrichContext, cfg, items, setStageText);
-        setLastAIUsage(res.usageText);
-        setPreviewState({
-          historyId: res.historyId,
-          candidates: res.candidates,
-          usageText: res.usageText,
-          droppedCount: res.droppedCount,
-          defaultSetTitle: enrichContext ? 'Contextual Vocabulary' : 'Quick Enriched',
-          sourceType: 'manual',
-          sourceTitle: enrichTerm.trim(),
+      if (tab === 'words') {
+        const res = await aiService.generateFromWordList(wordListInput, cfg, items, {
+          contextHint: wordListContext,
+          signal,
+          onStage: setStageText,
         });
-      } else if (tab === 'words') {
-        const res = await aiService.generateFromWordList(wordListInput, wordListTitle, cfg, items, setStageText);
         setLastAIUsage(res.usageText);
-        setPreviewState({
+        openPreview({
           historyId: res.historyId,
           candidates: res.candidates,
           usageText: res.usageText,
           droppedCount: res.droppedCount,
-          defaultSetTitle: wordListTitle.trim() || 'AI Word List',
+          defaultSetTitle: 'Word List',
           sourceType: 'manual',
-          sourceTitle: wordListTitle.trim() || 'AI Word List',
+          sourceTitle: wordListContext.trim() || 'AI Studio',
+          contextHint: wordListContext.trim() || undefined,
         });
-      } else if (tab === 'passage') {
-        const res = await aiService.extractFromPassage(passageInput, passageTitle, cfg, items, setStageText);
+      } else if (tab === 'extract' && extractMode === 'passage') {
+        const title = passageTitle.trim() || 'Reading Passage';
+        const res = await aiService.extractFromPassage(
+          passageInput,
+          title,
+          cfg,
+          items,
+          setStageText,
+          signal
+        );
         setLastAIUsage(res.usageText);
-        setPreviewState({
+        openPreview({
           historyId: res.historyId,
           candidates: res.candidates,
           usageText: res.usageText,
           droppedCount: res.droppedCount,
-          defaultSetTitle: passageTitle.trim() || 'IELTS Reading',
+          defaultSetTitle: title,
           sourceType: 'passage',
-          sourceTitle: passageTitle.trim() || 'IELTS Reading',
+          sourceTitle: title,
+          contextHint: passageTitle.trim() || undefined,
         });
-      } else if (tab === 'transcript') {
-        const res = await aiService.extractFromTranscript(transcriptInput, transcriptTitle, cfg, items, setStageText);
+      } else if (tab === 'extract' && extractMode === 'transcript') {
+        const title = transcriptTitle.trim() || 'Video Transcript';
+        const res = await aiService.extractFromTranscript(
+          transcriptInput,
+          title,
+          cfg,
+          items,
+          setStageText,
+          signal
+        );
         setLastAIUsage(res.usageText);
-        setPreviewState({
+        openPreview({
           historyId: res.historyId,
           candidates: res.candidates,
           usageText: res.usageText,
           droppedCount: res.droppedCount,
-          defaultSetTitle: transcriptTitle.trim() || 'Transcript Import',
+          defaultSetTitle: title,
           sourceType: 'transcript',
-          sourceTitle: transcriptTitle.trim() || 'Transcript Import',
+          sourceTitle: title,
           sourceUrl: transcriptUrl.trim() || undefined,
+          contextHint: title,
         });
       }
       await refreshAIHistory();
     } catch (err) {
       await refreshAIHistory();
-      pushToast(getErrorMessage(err, 'AI không thể hoàn thành tác vụ.'), 'error');
+      if (!isAbortError(err)) {
+        pushToast(getErrorMessage(err, t.common.errorTitle), 'error');
+      }
     } finally {
       setRunning(false);
       setStageText('');
@@ -173,18 +254,24 @@ export function AIStudioPage() {
 
   const handleRegenerateOne = async (cand: AICandidateItem) => {
     try {
-      const res = await aiService.enrichSingleWord(cand.term, undefined, getAIRuntimeConfig(), items);
-      const replacement = res.candidates[0];
+      const replacement = await aiService.regenerateCandidate(
+        cand.term,
+        cand.original_sentence || previewState?.contextHint,
+        getAIRuntimeConfig(),
+        items
+      );
       if (!replacement || !previewState) return;
       setPreviewState({
         ...previewState,
         candidates: previewState.candidates.map((c) =>
-          c.tempId === cand.tempId ? { ...replacement, tempId: cand.tempId, selected: c.selected } : c
+          c.tempId === cand.tempId
+            ? { ...replacement, tempId: cand.tempId, selected: c.selected }
+            : c
         ),
       });
-      pushToast(`Đã tạo lại dữ liệu cho "${cand.term}".`, 'success');
+      pushToast(`"${cand.term}" ✓`, 'success');
     } catch (err) {
-      pushToast(getErrorMessage(err, 'Không thể regenerate từ này.'), 'error');
+      pushToast(getErrorMessage(err, t.common.errorTitle), 'error');
     }
   };
 
@@ -194,8 +281,11 @@ export function AIStudioPage() {
     if (!selected.length) return;
     setSaving(true);
     try {
-      const vocabItems = selected.map((c) =>
-        createManualVocabularyItem({
+      const existingById = new Map(items.map((i) => [i.id, i]));
+      const modelUsed = aiProvider === 'private_deepinfra' ? deepInfraModel : geminiModel;
+
+      const vocabItems = selected.map((c) => {
+        const fresh = createManualVocabularyItem({
           term: c.term,
           meaningsVi: c.meanings_vi,
           pos: c.pos,
@@ -207,6 +297,7 @@ export function AIStudioPage() {
           examples: c.examples,
           tags: c.tags,
           difficulty: c.difficulty,
+          originalSentence: c.original_sentence || undefined,
           sourceTitle: previewState.sourceTitle,
           sourceUrl: previewState.sourceUrl,
           sourceType: previewState.sourceType,
@@ -214,20 +305,36 @@ export function AIStudioPage() {
           aiMeta: {
             generated_by: 'ai',
             provider: aiProvider,
-            model: aiProvider === 'private_deepinfra' ? deepInfraModel : geminiModel,
-            prompt_version: '2.0.0',
+            model: modelUsed,
+            prompt_version: '2.1.0',
             generated_at: new Date().toISOString(),
             review_status: 'unreviewed',
           },
-          forceNewId: c.isDuplicate,
-        })
-      );
+          forceNewId: false,
+        });
+
+        // Update existing word in-place instead of creating duplicates
+        const existing = c.duplicateItemId ? existingById.get(c.duplicateItemId) : undefined;
+        if (existing) {
+          return {
+            ...fresh,
+            id: existing.id,
+            original_sentence: fresh.original_sentence || existing.original_sentence || null,
+            source_title: fresh.source_title || existing.source_title || null,
+            source_url: fresh.source_url || existing.source_url || null,
+            ai_explanation: existing.ai_explanation ?? null,
+            created_at: existing.created_at,
+          };
+        }
+        return fresh;
+      });
 
       await saveBatchItems(vocabItems, opts.targetSetId, opts.newSetTitle || undefined);
       await aiService.markHistorySaved(previewState.historyId, vocabItems.length);
       await refreshAIHistory();
-      pushToast(`Đã lưu ${vocabItems.length} từ vào kho cá nhân.`, 'success');
+      pushToast(`+${vocabItems.length} ${t.common.words}`, 'success');
       setPreviewState(null);
+      setInputCollapsed(false);
       navigate('/vocabulary');
     } finally {
       setSaving(false);
@@ -240,7 +347,7 @@ export function AIStudioPage() {
     const parsed = parseTranscriptText(raw, file.name);
     setTranscriptInput(parsed.text);
     setTranscriptTitle(file.name.replace(/\.(txt|srt|vtt)$/i, ''));
-    setTranscriptMeta(`Định dạng: ${parsed.format.toUpperCase()} · ${parsed.lineCount} dòng đã làm sạch`);
+    setTranscriptMeta(`${parsed.format.toUpperCase()} · ${parsed.lineCount}`);
   };
 
   const handleYouTubeImport = async (autoExtract: boolean, opts?: { skipCaptions?: boolean }) => {
@@ -250,6 +357,7 @@ export function AIStudioPage() {
       return;
     }
 
+    const signal = beginAbortableRun();
     const canonicalUrl = toCanonicalYouTubeUrl(videoId);
     setYoutubeNotice(null);
     setFetchingYoutube(true);
@@ -273,10 +381,11 @@ export function AIStudioPage() {
           videoTitle,
           cfg,
           items,
-          setStageText
+          setStageText,
+          signal
         );
         setLastAIUsage(fallbackRes.usageText);
-        setPreviewState({
+        openPreview({
           historyId: fallbackRes.historyId,
           candidates: fallbackRes.candidates,
           usageText: fallbackRes.usageText,
@@ -285,12 +394,15 @@ export function AIStudioPage() {
           sourceType: 'transcript',
           sourceTitle: videoTitle,
           sourceUrl: canonicalUrl,
+          contextHint: videoTitle,
         });
         await refreshAIHistory();
         return;
       }
 
       const fetched = await fetchYouTubeTranscript(canonicalUrl);
+      if (signal.aborted) return;
+
       if (fetched.ok) {
         setTranscriptTitle(fetched.title);
         setTranscriptUrl(fetched.canonicalUrl);
@@ -299,7 +411,9 @@ export function AIStudioPage() {
           ? t.aiStudio.youtubeAutoLabel
           : t.aiStudio.youtubeManualLabel;
         const truncNote = fetched.truncated ? ` · ${t.aiStudio.youtubeTruncatedNote}` : '';
-        setTranscriptMeta(`${fetched.language.toUpperCase()} (${kindLabel}) · ${fetched.lineCount}${truncNote}`);
+        setTranscriptMeta(
+          `${fetched.language.toUpperCase()} (${kindLabel}) · ${fetched.lineCount}${truncNote}`
+        );
 
         if (!autoExtract) {
           pushToast(t.aiStudio.youtubeLoadedToast, 'success');
@@ -311,10 +425,11 @@ export function AIStudioPage() {
           fetched.title,
           cfg,
           items,
-          setStageText
+          setStageText,
+          signal
         );
         setLastAIUsage(res.usageText);
-        setPreviewState({
+        openPreview({
           historyId: res.historyId,
           candidates: res.candidates,
           usageText: res.usageText,
@@ -323,12 +438,12 @@ export function AIStudioPage() {
           sourceType: 'transcript',
           sourceTitle: fetched.title || 'YouTube Transcript',
           sourceUrl: fetched.canonicalUrl,
+          contextHint: fetched.title,
         });
         await refreshAIHistory();
         return;
       }
 
-      // Handle auth error cleanly
       if (fetched.code === 'AUTH_REQUIRED') {
         pushToast(t.aiStudio.youtubeAuthRequired, 'error');
         return;
@@ -336,7 +451,6 @@ export function AIStudioPage() {
 
       if (fetched.title) setTranscriptTitle(fetched.title);
 
-      // Automatic fallback to native Gemini public YouTube video understanding
       const isCaptionUnavailable =
         fetched.code === 'NO_CAPTIONS' ||
         fetched.code === 'BLOCKED' ||
@@ -357,10 +471,11 @@ export function AIStudioPage() {
           titleForVideo,
           cfg,
           items,
-          setStageText
+          setStageText,
+          signal
         );
         setLastAIUsage(res.usageText);
-        setPreviewState({
+        openPreview({
           historyId: res.historyId,
           candidates: res.candidates,
           usageText: res.usageText,
@@ -369,6 +484,7 @@ export function AIStudioPage() {
           sourceType: 'transcript',
           sourceTitle: titleForVideo,
           sourceUrl: canonicalUrl,
+          contextHint: titleForVideo,
         });
         await refreshAIHistory();
         return;
@@ -389,7 +505,9 @@ export function AIStudioPage() {
       pushToast(fetched.error, 'error');
     } catch (err) {
       await refreshAIHistory();
-      pushToast(getErrorMessage(err, t.common.errorTitle), 'error');
+      if (!isAbortError(err)) {
+        pushToast(getErrorMessage(err, t.common.errorTitle), 'error');
+      }
     } finally {
       setFetchingYoutube(false);
       setRunning(false);
@@ -399,6 +517,7 @@ export function AIStudioPage() {
 
   const handleYouTubeTranscribe = async () => {
     if (!youtubeNotice) return;
+    const signal = beginAbortableRun();
     setFetchingYoutube(true);
     setStageText(t.aiStudio.youtubeTranscribing);
     try {
@@ -406,17 +525,22 @@ export function AIStudioPage() {
       const res = await aiService.transcribeYouTubeVideo(
         youtubeNotice.canonicalUrl,
         cfg,
-        setStageText
+        setStageText,
+        signal
       );
       setLastAIUsage(res.usageText);
       setTranscriptTitle(youtubeNotice.title);
       setTranscriptUrl(youtubeNotice.canonicalUrl);
       setTranscriptInput(res.text);
-      setTranscriptMeta(`Gemini · ${res.model} · ${res.text.length.toLocaleString()} ${t.aiStudio.charsLabel}`);
+      setTranscriptMeta(
+        `Gemini · ${res.model} · ${res.text.length.toLocaleString()} ${t.aiStudio.charsLabel}`
+      );
       setYoutubeNotice(null);
       pushToast(t.aiStudio.youtubeTranscribedToast, 'success');
     } catch (err) {
-      pushToast(getErrorMessage(err, t.common.errorTitle), 'error');
+      if (!isAbortError(err)) {
+        pushToast(getErrorMessage(err, t.common.errorTitle), 'error');
+      }
     } finally {
       setFetchingYoutube(false);
       setStageText('');
@@ -424,29 +548,29 @@ export function AIStudioPage() {
   };
 
   const tabs: { id: StudioTab; label: string }[] = [
-    { id: 'enrich', label: t.aiStudio.tabs.enrich },
     { id: 'words', label: t.aiStudio.tabs.words },
-    { id: 'passage', label: t.aiStudio.tabs.passage },
-    { id: 'transcript', label: t.aiStudio.tabs.transcript },
+    { id: 'extract', label: t.aiStudio.tabs.extract },
     { id: 'history', label: `${t.aiStudio.tabs.history} (${aiHistory.length})` },
   ];
+
+  const isBusy = running || fetchingYoutube;
 
   return (
     <PageContainer className="space-y-5">
       {/* Header row with provider chip */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border pb-px">
         <div className="flex items-center gap-1 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0">
-          {tabs.map((t) => (
+          {tabs.map((item) => (
             <button
-              key={t.id}
-              onClick={() => changeTab(t.id)}
+              key={item.id}
+              onClick={() => changeTab(item.id)}
               className={`px-3.5 py-2.5 text-sm font-medium border-b-2 transition-ui whitespace-nowrap ${
-                tab === t.id
+                tab === item.id
                   ? 'border-primary text-primary'
                   : 'border-transparent text-text-secondary hover:text-text-primary'
               }`}
             >
-              {t.label}
+              {item.label}
             </button>
           ))}
         </div>
@@ -472,215 +596,343 @@ export function AIStudioPage() {
         </div>
       ) : null}
 
-      {/* Task Workspace */}
-      {tab === 'enrich' ? (
-        <div className="max-w-2xl bg-surface border border-border rounded-card p-6 space-y-4">
-          <div className="space-y-1">
-            <h2 className="text-base font-semibold">{t.aiStudio.enrichTitle}</h2>
-            <p className="text-xs text-text-secondary">{t.aiStudio.enrichDesc}</p>
+      {/* Collapsed input bar while reviewing Preview */}
+      {previewState && inputCollapsed && tab !== 'history' ? (
+        <div className="max-w-3xl bg-surface border border-border rounded-card px-4 py-3 flex items-center justify-between gap-3 text-xs">
+          <div className="min-w-0 truncate text-text-secondary">
+            <span className="font-semibold text-text-primary">{t.aiStudio.collapsedInputLabel}:</span>{' '}
+            {previewState.sourceTitle}
           </div>
-          <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-text-secondary">{t.aiStudio.enrichTermLabel}</span>
-            <Input
-              value={enrichTerm}
-              onChange={(e) => setEnrichTerm(e.target.value)}
-              placeholder={t.quickAdd.termPlaceholder}
-            />
-          </label>
-          <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-text-secondary">{t.aiStudio.enrichContextLabel}</span>
-            <Textarea
-              rows={2}
-              value={enrichContext}
-              onChange={(e) => setEnrichContext(e.target.value)}
-              placeholder={t.aiStudio.enrichContextPlaceholder}
-            />
-          </label>
-          <SystemPromptEditor task="quick_enrichment" />
-          <Button variant="primary" disabled={running} onClick={() => void handleRun()}>
-            <Sparkles className="w-4 h-4" />
-            {running ? stageText || t.common.loading : t.aiStudio.enrichRun}
+          <Button size="sm" variant="ghost" onClick={() => setInputCollapsed(false)}>
+            <ChevronDown className="w-3.5 h-3.5" />
+            {t.aiStudio.editInputBtn}
           </Button>
         </div>
       ) : null}
 
-      {tab === 'words' ? (
-        <div className="max-w-2xl bg-surface border border-border rounded-card p-6 space-y-4">
-          <div className="space-y-1">
-            <h2 className="text-base font-semibold">{t.aiStudio.wordsTitle}</h2>
-            <p className="text-xs text-text-secondary">{t.aiStudio.wordsDesc}</p>
+      {/* ==================== 1. WORD LIST WORKSPACE ==================== */}
+      {tab === 'words' && (!previewState || !inputCollapsed) ? (
+        <div className="max-w-2xl bg-surface border border-border rounded-card p-5 sm:p-6 space-y-4">
+          <div className="flex items-start justify-between gap-2">
+            <div className="space-y-1">
+              <h2 className="text-base font-semibold">{t.aiStudio.wordsTitle}</h2>
+              <p className="text-xs text-text-secondary">{t.aiStudio.wordsDesc}</p>
+            </div>
+            {previewState ? (
+              <Button size="sm" variant="ghost" onClick={() => setInputCollapsed(true)}>
+                <ChevronUp className="w-3.5 h-3.5" />
+              </Button>
+            ) : null}
           </div>
-          <Input
-            value={wordListTitle}
-            onChange={(e) => setWordListTitle(e.target.value)}
-            placeholder={t.aiStudio.wordsSetTitle}
-          />
+
           <Textarea
             rows={6}
             value={wordListInput}
             onChange={(e) => setWordListInput(e.target.value)}
-            placeholder={'substantial\nimperative\nmitigate\nubiquitous'}
+            placeholder={'substantial\nimperative\nmitigate\nbear the brunt of'}
           />
-          <SystemPromptEditor task="word_list_generation" />
-          <Button variant="primary" disabled={running} onClick={() => void handleRun()}>
-            <Sparkles className="w-4 h-4" />
-            {running ? stageText || t.common.loading : t.aiStudio.wordsRun}
-          </Button>
-        </div>
-      ) : null}
 
-      {tab === 'passage' ? (
-        <div className="max-w-3xl bg-surface border border-border rounded-card p-6 space-y-4">
-          <div className="space-y-1">
-            <h2 className="text-base font-semibold">{t.aiStudio.passageTitle}</h2>
-            <p className="text-xs text-text-secondary">{t.aiStudio.passageDesc}</p>
-          </div>
           <Input
-            value={passageTitle}
-            onChange={(e) => setPassageTitle(e.target.value)}
-            placeholder={t.aiStudio.passageSourceTitle}
+            value={wordListContext}
+            onChange={(e) => setWordListContext(e.target.value)}
+            placeholder={t.aiStudio.wordsContextPlaceholder}
           />
-          <Textarea
-            rows={8}
-            value={passageInput}
-            onChange={(e) => setPassageInput(e.target.value)}
-          />
-          <SystemPromptEditor task="passage_extraction" />
-          <div className="flex items-center justify-between text-xs text-text-secondary">
-            <span>{passageInput.length.toLocaleString()} / 12,000 {t.aiStudio.charsLabel}</span>
-            <Button variant="primary" disabled={running} onClick={() => void handleRun()}>
+
+          <SystemPromptEditor task="word_list_generation" />
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="primary"
+              disabled={isBusy || !wordListInput.trim()}
+              onClick={() => void handleRun()}
+            >
               <Sparkles className="w-4 h-4" />
-              {running ? stageText || t.common.loading : t.aiStudio.passageRun}
+              {running ? stageText || t.common.loading : t.aiStudio.wordsRun}
             </Button>
+            {isBusy ? (
+              <Button variant="secondary" onClick={handleCancelRun}>
+                <X className="w-3.5 h-3.5" />
+                {t.aiStudio.cancelRun}
+              </Button>
+            ) : null}
           </div>
         </div>
       ) : null}
 
-      {tab === 'transcript' ? (
-        <div className="max-w-3xl bg-surface border border-border rounded-card p-5 sm:p-6 space-y-5">
-          <div className="space-y-1">
-            <h2 className="text-base font-semibold">{t.aiStudio.transcriptTitle}</h2>
-            <p className="text-xs text-text-secondary">{t.aiStudio.transcriptDesc}</p>
+      {/* ==================== 2. UNIFIED CONTENT EXTRACTOR ==================== */}
+      {tab === 'extract' && (!previewState || !inputCollapsed) ? (
+        <div className="max-w-3xl bg-surface border border-border rounded-card p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1">
+              <h2 className="text-base font-semibold">{t.aiStudio.extractTitle}</h2>
+              <p className="text-xs text-text-secondary">{t.aiStudio.extractDesc}</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="inline-flex p-1 rounded-[9px] bg-surface-secondary border border-border">
+                <button
+                  type="button"
+                  onClick={() => setExtractMode('passage')}
+                  className={`px-3 py-1 rounded-[6px] text-xs font-medium transition-ui ${
+                    extractMode === 'passage'
+                      ? 'bg-surface text-text-primary shadow-subtle'
+                      : 'text-text-secondary hover:text-text-primary'
+                  }`}
+                >
+                  {t.aiStudio.tabs.passage}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExtractMode('transcript')}
+                  className={`px-3 py-1 rounded-[6px] text-xs font-medium transition-ui ${
+                    extractMode === 'transcript'
+                      ? 'bg-surface text-text-primary shadow-subtle'
+                      : 'text-text-secondary hover:text-text-primary'
+                  }`}
+                >
+                  {t.aiStudio.tabs.transcript}
+                </button>
+              </div>
+              {previewState ? (
+                <Button size="sm" variant="ghost" onClick={() => setInputCollapsed(true)}>
+                  <ChevronUp className="w-3.5 h-3.5" />
+                </Button>
+              ) : null}
+            </div>
           </div>
 
-          {/* YouTube Auto-Import */}
-          <div className="rounded-[11px] bg-surface-secondary/60 border border-border p-3.5 sm:p-4 space-y-2.5">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-text-primary">
-              <Link2 className="w-3.5 h-3.5 text-primary" />
-              <span>{t.aiStudio.youtubeLabel}</span>
-            </div>
-            <p className="text-[11px] text-text-secondary leading-relaxed">{t.aiStudio.youtubeHint}</p>
-            <div className="flex flex-col sm:flex-row gap-2">
-              <Input
-                value={youtubeInput}
-                onChange={(e) => setYoutubeInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !running && !fetchingYoutube && youtubeInput.trim()) {
-                    e.preventDefault();
-                    void handleYouTubeImport(true);
-                  }
-                }}
-                placeholder={t.aiStudio.youtubePlaceholder}
-                className="flex-1"
+          {extractMode === 'passage' ? (
+            <>
+              <Textarea
+                rows={8}
+                value={passageInput}
+                onChange={(e) => setPassageInput(e.target.value)}
+                placeholder={t.aiStudio.passagePlaceholder}
               />
-              <div className="flex items-center gap-2 shrink-0">
-                <Button
-                  size="md"
-                  variant="secondary"
-                  disabled={running || fetchingYoutube || !youtubeInput.trim()}
-                  onClick={() => void handleYouTubeImport(false)}
+
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setShowSourceMeta((v) => !v)}
+                  className="inline-flex items-center gap-1 text-xs text-text-secondary hover:text-text-primary transition-ui"
                 >
-                  {t.aiStudio.youtubeFetchOnly}
-                </Button>
-                <Button
-                  size="md"
-                  variant="primary"
-                  disabled={running || fetchingYoutube || !youtubeInput.trim()}
-                  onClick={() => void handleYouTubeImport(true)}
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>{fetchingYoutube ? t.aiStudio.youtubeFetching : t.aiStudio.youtubeFetchAndExtract}</span>
-                </Button>
-              </div>
-            </div>
-            {fetchingYoutube && stageText ? (
-              <p className="text-[11px] font-medium text-primary animate-fade-in">{stageText}</p>
-            ) : null}
-            {youtubeNotice && !fetchingYoutube ? (
-              <div className="p-3 rounded-[9px] bg-warning-soft border border-warning/30 space-y-2.5 text-xs">
-                <p className="text-text-primary leading-relaxed">{t.aiStudio.youtubeBlockedBanner}</p>
-                {aiProvider !== 'private_deepinfra' ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      disabled={running}
-                      onClick={() => void handleYouTubeImport(true, { skipCaptions: true })}
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                      <span>{t.aiStudio.youtubeAnalyzeDirectly}</span>
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={running}
-                      onClick={() => void handleYouTubeTranscribe()}
-                    >
-                      <FileText className="w-3.5 h-3.5" />
-                      <span>{t.aiStudio.youtubeTranscribeDirectly}</span>
-                    </Button>
+                  {showSourceMeta ? (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  )}
+                  <span>{t.aiStudio.sourceMetaToggle}</span>
+                </button>
+                {showSourceMeta ? (
+                  <div className="mt-2">
+                    <Input
+                      value={passageTitle}
+                      onChange={(e) => setPassageTitle(e.target.value)}
+                      placeholder={t.aiStudio.passageSourceTitle}
+                    />
                   </div>
                 ) : null}
               </div>
-            ) : null}
-          </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input
-              value={transcriptTitle}
-              onChange={(e) => setTranscriptTitle(e.target.value)}
-              placeholder={t.aiStudio.transcriptSourceTitle}
-            />
-            <Input
-              value={transcriptUrl}
-              onChange={(e) => setTranscriptUrl(e.target.value)}
-              placeholder={t.aiStudio.transcriptUrl}
-            />
-          </div>
-          <div className="flex items-center gap-3 flex-wrap">
-            <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-[9px] bg-surface-secondary border border-border text-xs font-medium cursor-pointer hover:border-primary/50">
-              <Upload className="w-3.5 h-3.5" />
-              <span>{t.aiStudio.transcriptPickFile}</span>
-              <input
-                type="file"
-                accept=".txt,.srt,.vtt"
-                className="hidden"
-                onChange={(e) => void handleTranscriptFile(e.target.files?.[0])}
+              <SystemPromptEditor task="passage_extraction" />
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-text-secondary">
+                <span>
+                  {passageInput.length.toLocaleString()} / 12,000 {t.aiStudio.charsLabel}
+                </span>
+                <div className="flex items-center gap-2">
+                  {isBusy ? (
+                    <Button variant="secondary" onClick={handleCancelRun}>
+                      <X className="w-3.5 h-3.5" />
+                      {t.aiStudio.cancelRun}
+                    </Button>
+                  ) : null}
+                  <Button
+                    variant="primary"
+                    disabled={isBusy || passageInput.trim().length < 30}
+                    onClick={() => void handleRun()}
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    {running ? stageText || t.common.loading : t.aiStudio.passageRun}
+                  </Button>
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              {/* YouTube Auto-Import */}
+              <div className="rounded-[11px] bg-surface-secondary/60 border border-border p-3.5 sm:p-4 space-y-2.5">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-text-primary">
+                  <Link2 className="w-3.5 h-3.5 text-primary" />
+                  <span>{t.aiStudio.youtubeLabel}</span>
+                </div>
+                <p className="text-[11px] text-text-secondary leading-relaxed">
+                  {t.aiStudio.youtubeHint}
+                </p>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <Input
+                    value={youtubeInput}
+                    onChange={(e) => setYoutubeInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !isBusy && youtubeInput.trim()) {
+                        e.preventDefault();
+                        void handleYouTubeImport(true);
+                      }
+                    }}
+                    placeholder={t.aiStudio.youtubePlaceholder}
+                    className="flex-1"
+                  />
+                  <div className="flex items-center gap-2 shrink-0">
+                    {isBusy ? (
+                      <Button size="md" variant="secondary" onClick={handleCancelRun}>
+                        <X className="w-3.5 h-3.5" />
+                        {t.aiStudio.cancelRun}
+                      </Button>
+                    ) : (
+                      <>
+                        <Button
+                          size="md"
+                          variant="secondary"
+                          disabled={!youtubeInput.trim()}
+                          onClick={() => void handleYouTubeImport(false)}
+                        >
+                          {t.aiStudio.youtubeFetchOnly}
+                        </Button>
+                        <Button
+                          size="md"
+                          variant="primary"
+                          disabled={!youtubeInput.trim()}
+                          onClick={() => void handleYouTubeImport(true)}
+                        >
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>{t.aiStudio.youtubeFetchAndExtract}</span>
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                </div>
+                {fetchingYoutube && stageText ? (
+                  <p className="text-[11px] font-medium text-primary animate-fade-in">
+                    {stageText}
+                  </p>
+                ) : null}
+                {youtubeNotice && !fetchingYoutube ? (
+                  <div className="p-3 rounded-[9px] bg-warning-soft border border-warning/30 space-y-2.5 text-xs">
+                    <p className="text-text-primary leading-relaxed">
+                      {t.aiStudio.youtubeBlockedBanner}
+                    </p>
+                    {aiProvider !== 'private_deepinfra' ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          disabled={isBusy}
+                          onClick={() => void handleYouTubeImport(true, { skipCaptions: true })}
+                        >
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>{t.aiStudio.youtubeAnalyzeDirectly}</span>
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={isBusy}
+                          onClick={() => void handleYouTubeTranscribe()}
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          <span>{t.aiStudio.youtubeTranscribeDirectly}</span>
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-[9px] bg-surface-secondary border border-border text-xs font-medium cursor-pointer hover:border-primary/50">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{t.aiStudio.transcriptPickFile}</span>
+                    <input
+                      type="file"
+                      accept=".txt,.srt,.vtt"
+                      className="hidden"
+                      onChange={(e) => void handleTranscriptFile(e.target.files?.[0])}
+                    />
+                  </label>
+                  {transcriptMeta ? (
+                    <span className="inline-flex items-center gap-1.5 text-xs text-success font-medium">
+                      <FileText className="w-3.5 h-3.5" />
+                      {transcriptMeta}
+                    </span>
+                  ) : null}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowSourceMeta((v) => !v)}
+                  className="inline-flex items-center gap-1 text-xs text-text-secondary hover:text-text-primary transition-ui"
+                >
+                  {showSourceMeta ? (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  )}
+                  <span>{t.aiStudio.sourceMetaToggle}</span>
+                </button>
+              </div>
+
+              {showSourceMeta ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <Input
+                    value={transcriptTitle}
+                    onChange={(e) => setTranscriptTitle(e.target.value)}
+                    placeholder={t.aiStudio.transcriptSourceTitle}
+                  />
+                  <Input
+                    value={transcriptUrl}
+                    onChange={(e) => setTranscriptUrl(e.target.value)}
+                    placeholder={t.aiStudio.transcriptUrl}
+                  />
+                </div>
+              ) : null}
+
+              <Textarea
+                rows={7}
+                value={transcriptInput}
+                onChange={(e) => setTranscriptInput(e.target.value)}
+                placeholder={t.aiStudio.transcriptPlaceholder}
               />
-            </label>
-            {transcriptMeta ? (
-              <span className="inline-flex items-center gap-1.5 text-xs text-success font-medium">
-                <FileText className="w-3.5 h-3.5" />
-                {transcriptMeta}
-              </span>
-            ) : null}
-          </div>
-          <Textarea
-            rows={7}
-            value={transcriptInput}
-            onChange={(e) => setTranscriptInput(e.target.value)}
-          />
-          <SystemPromptEditor task="transcript_extraction" />
-          <div className="flex items-center justify-between text-xs text-text-secondary">
-            <span>{transcriptInput.length.toLocaleString()} {t.aiStudio.charsLabel}</span>
-            <Button variant="primary" disabled={running} onClick={() => void handleRun()}>
-              <Sparkles className="w-4 h-4" />
-              {running ? stageText || t.common.loading : t.aiStudio.transcriptRun}
-            </Button>
-          </div>
+
+              <SystemPromptEditor task="transcript_extraction" />
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-text-secondary">
+                <span>
+                  {transcriptInput.length.toLocaleString()} {t.aiStudio.charsLabel}
+                </span>
+                <div className="flex items-center gap-2">
+                  {isBusy ? (
+                    <Button variant="secondary" onClick={handleCancelRun}>
+                      <X className="w-3.5 h-3.5" />
+                      {t.aiStudio.cancelRun}
+                    </Button>
+                  ) : null}
+                  <Button
+                    variant="primary"
+                    disabled={isBusy || transcriptInput.trim().length < 30}
+                    onClick={() => void handleRun()}
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    {running && !fetchingYoutube
+                      ? stageText || t.common.loading
+                      : t.aiStudio.transcriptRun}
+                  </Button>
+                </div>
+              </div>
+            </>
+          )}
         </div>
       ) : null}
 
+      {/* ==================== 3. LOCALIZED HISTORY ==================== */}
       {tab === 'history' ? (
         <div className="space-y-4">
           <div>
@@ -698,12 +950,12 @@ export function AIStudioPage() {
               <table className="w-full text-left text-xs">
                 <thead className="bg-surface-secondary/50 border-b border-border text-text-secondary">
                   <tr>
-                    <th className="py-2.5 px-4 font-medium">Thời gian</th>
-                    <th className="py-2.5 px-3 font-medium">Tác vụ</th>
-                    <th className="py-2.5 px-3 font-medium">Tiêu đề</th>
-                    <th className="py-2.5 px-3 font-medium">Provider / Model</th>
-                    <th className="py-2.5 px-3 font-medium">Kết quả</th>
-                    <th className="py-2.5 px-4 font-medium">Trạng thái</th>
+                    <th className="py-2.5 px-4 font-medium">{t.aiStudio.historyCols.time}</th>
+                    <th className="py-2.5 px-3 font-medium">{t.aiStudio.historyCols.task}</th>
+                    <th className="py-2.5 px-3 font-medium">{t.aiStudio.historyCols.title}</th>
+                    <th className="py-2.5 px-3 font-medium">{t.aiStudio.historyCols.model}</th>
+                    <th className="py-2.5 px-3 font-medium">{t.aiStudio.historyCols.result}</th>
+                    <th className="py-2.5 px-4 font-medium">{t.aiStudio.historyCols.status}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -712,15 +964,25 @@ export function AIStudioPage() {
                       <td className="py-2.5 px-4 font-mono text-text-secondary whitespace-nowrap">
                         {formatDateTime(h.created_at)}
                       </td>
-                      <td className="py-2.5 px-3 font-medium">{h.task_type}</td>
-                      <td className="py-2.5 px-3 max-w-[200px] truncate">{h.input_title}</td>
+                      <td className="py-2.5 px-3 font-medium">
+                        {t.aiStudio.historyTasks[h.task_type] || h.task_type}
+                      </td>
+                      <td className="py-2.5 px-3 max-w-[220px] truncate">{h.input_title}</td>
                       <td className="py-2.5 px-3 font-mono text-text-secondary">{h.model}</td>
                       <td className="py-2.5 px-3 font-mono">
-                        {h.saved_count}/{h.generated_count} saved
+                        {h.saved_count}/{h.generated_count} {t.aiStudio.historySaved}
                       </td>
                       <td className="py-2.5 px-4">
-                        <Badge tone={h.status === 'success' ? 'success' : h.status === 'cancelled' ? 'warning' : 'danger'}>
-                          {h.status}
+                        <Badge
+                          tone={
+                            h.status === 'success'
+                              ? 'success'
+                              : h.status === 'cancelled'
+                                ? 'warning'
+                                : 'danger'
+                          }
+                        >
+                          {t.aiStudio.historyStatuses[h.status]}
                         </Badge>
                       </td>
                     </tr>
@@ -743,7 +1005,10 @@ export function AIStudioPage() {
           onChangeCandidates={(next) => setPreviewState({ ...previewState, candidates: next })}
           onSaveSelected={handleSaveSelected}
           onRegenerateOne={handleRegenerateOne}
-          onCancel={() => setPreviewState(null)}
+          onCancel={() => {
+            setPreviewState(null);
+            setInputCollapsed(false);
+          }}
         />
       ) : null}
     </PageContainer>
