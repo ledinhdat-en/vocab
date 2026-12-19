@@ -1,0 +1,59 @@
+/* Design tokens: Light, System Dark (Slate Navy), and Deep Dark (Obsidian/OLED) */
+:root {
+  --color-bg: #F7F8FC;
+  --color-surface: #FFFFFF;
+  --color-surface-secondary: #F0F2F8;
+  --color-border: #E5E7EF;
+  --color-text-primary: #171B2D;
+  --color-text-secondary: #667085;
+  --color-primary: #5758D6;
+  --color-primary-hover: #4748C4;
+  --color-primary-soft: rgba(87, 88, 214, 0.1);
+  --color-primary-foreground: #FFFFFF;
+  --color-success: #16865A;
+  --color-success-soft: rgba(22, 134, 90, 0.1);
+  --color-warning: #B7791F;
+  --color-warning-soft: rgba(183, 121, 31, 0.12);
+  --color-danger: #D64545;
+  --color-danger-soft: rgba(214, 69, 69, 0.1);
+}
+
+/* System Dark — softer Slate Navy */
+.dark {
+  --color-bg: #0D111C;
+  --color-surface: #151B29;
+  --color-surface-secondary: #1C2434;
+  --color-border: #283144;
+  --color-text-primary: #E8ECF5;
+  --color-text-secondary: #A1AABD;
+  --color-primary: #898BFF;
+  --color-primary-hover: #9C9EFF;
+  --color-primary-soft: rgba(137, 139, 255, 0.14);
+  --color-primary-foreground: #0D111C;
+  --color-success: #48C78E;
+  --color-success-soft: rgba(72, 199, 142, 0.14);
+  --color-warning: #F4BD58;
+  --color-warning-soft: rgba(244, 189, 88, 0.14);
+  --color-danger: #F07171;
+  --color-danger-soft: rgba(240, 113, 113, 0.14);
+}
+
+/* Explicit Dark Mode — noticeably darker Obsidian/OLED than System Dark */
+.dark.dark-deep {
+  --color-bg: #05070C;
+  --color-surface: #0B0F17;
+  --color-surface-secondary: #121824;
+  --color-border: #1E2738;
+  --color-text-primary: #ECEFF7;
+  --color-text-secondary: #98A3B8;
+  --color-primary: #8C8FFF;
+  --color-primary-hover: #A2A5FF;
+  --color-primary-soft: rgba(140, 143, 255, 0.16);
+  --color-primary-foreground: #05070C;
+  --color-success: #4FD198;
+  --color-success-soft: rgba(79, 209, 152, 0.15);
+  --color-warning: #F6C465;
+  --color-warning-soft: rgba(246, 196, 101, 0.15);
+  --color-danger: #F27878;
+  --color-danger-soft: rgba(242, 120, 120, 0.15);
+}

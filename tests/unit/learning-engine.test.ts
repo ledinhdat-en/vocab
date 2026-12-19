@@ -1,0 +1,105 @@
+import { describe, expect, it } from 'vitest';
+import { STARTER_ITEMS } from '@/core/data/starter-pack';
+import { LearningEngine, createEmptyProgress } from '@/features/practice/LearningEngine';
+import type { UserProgress } from '@/core/domain/progress';
+
+describe('LearningEngine regression (exact v1 SRS formulas)', () => {
+  const baseNow = new Date('2026-12-19T10:00:00.000Z').getTime();
+
+  it('progresses intervals identically across streaks 1 through 6', () => {
+    const step = (prev: UserProgress | undefined, isCorrect: boolean, nowMs = baseNow) =>
+      LearningEngine.applyAnswer({
+        previousProgress: prev,
+        itemId: 'mitigate',
+        mode: 'multiple_choice',
+        isCorrect,
+        isTimeout: false,
+        elapsedMs: 2500,
+        deviceId: 'test-device',
+        nowMs,
+      }).progress;
+
+    const p1 = step(undefined, true);
+    expect(p1.streak).toBe(1);
+    expect(p1.status).toBe('learning');
+    expect(p1.mastery).toBe(18);
+    expect(new Date(p1.next_review).getTime() - baseNow).toBe(10 * 60 * 1000);
+
+    const p2 = step(p1, true);
+    expect(p2.streak).toBe(2);
+    expect(p2.status).toBe('learning');
+    expect(p2.mastery).toBe(36);
+    expect(new Date(p2.next_review).getTime() - baseNow).toBe(24 * 60 * 60 * 1000);
+
+    const p3 = step(p2, true);
+    expect(p3.streak).toBe(3);
+    expect(p3.status).toBe('known');
+    expect(p3.mastery).toBe(56);
+    expect(new Date(p3.next_review).getTime() - baseNow).toBe(3 * 24 * 60 * 60 * 1000);
+
+    const p4 = step(p3, true);
+    expect(p4.streak).toBe(4);
+    expect(p4.status).toBe('known');
+    expect(p4.mastery).toBe(76);
+    expect(new Date(p4.next_review).getTime() - baseNow).toBe(7 * 24 * 60 * 60 * 1000);
+
+    const p5 = step(p4, true);
+    expect(p5.streak).toBe(5);
+    expect(p5.status).toBe('known');
+    expect(p5.mastery).toBe(96);
+    expect(new Date(p5.next_review).getTime() - baseNow).toBe(14 * 24 * 60 * 60 * 1000);
+
+    const p6 = step(p5, true);
+    expect(p6.streak).toBe(6);
+    expect(p6.mastery).toBe(100);
+    expect(new Date(p6.next_review).getTime() - baseNow).toBe(19 * 24 * 60 * 60 * 1000);
+
+    // Wrong answer resets streak, sets needs_review, mastery * 0.65, 2 min interval, marks lapsed
+    const pFail = step(p6, false);
+    expect(pFail.streak).toBe(0);
+    expect(pFail.status).toBe('learning');
+    expect(pFail.needs_review).toBe(true);
+    expect(pFail.had_known).toBe(true);
+    expect(pFail.mastery).toBe(65);
+    expect(new Date(pFail.next_review).getTime() - baseNow).toBe(2 * 60 * 1000);
+  });
+
+  it('detects weak words and lapsed words accurately', () => {
+    const mitigate = STARTER_ITEMS[0]!;
+    const prog = createEmptyProgress(mitigate.id);
+    prog.correct = 1;
+    prog.wrong = 2;
+    prog.needs_review = true;
+    prog.had_known = true;
+    prog.mode_stats = { active_recall: { correct: 0, wrong: 2, avg_time_ms: 4000 } };
+
+    const weak = LearningEngine.getWeakWords(STARTER_ITEMS, { [mitigate.id]: prog });
+    expect(weak.length).toBe(1);
+    expect(weak[0]!.item_id).toBe(mitigate.id);
+    expect(weak[0]!.accuracy).toBe(33);
+    expect(weak[0]!.isLapsed).toBe(true);
+    expect(weak[0]!.reason).toContain('quên lại');
+  });
+
+  it('computes eligible modes accurately for complete vs minimal word', () => {
+    const full = STARTER_ITEMS[0]!;
+    const modes = LearningEngine.getEligibleModes(full, { canSpeak: true });
+    expect(modes).toEqual([
+      'multiple_choice',
+      'active_recall',
+      'listening',
+      'missing_letters',
+      'context',
+      'collocation',
+    ]);
+
+    const minimal = {
+      ...full,
+      meanings_vi: [],
+      examples: [],
+      collocations: [],
+      term: 'go',
+    };
+    expect(LearningEngine.getEligibleModes(minimal, { canSpeak: false })).toEqual(['multiple_choice']);
+  });
+});

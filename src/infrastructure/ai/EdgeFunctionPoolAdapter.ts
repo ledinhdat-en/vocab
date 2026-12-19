@@ -1,0 +1,150 @@
+import type { ZodType } from 'zod';
+import type { AIHealthStatus, AIRequest, AIResult } from '@/core/domain/ai';
+import { APP_CONFIG } from '@/app/app-config';
+import { getSupabaseClient } from '@/infrastructure/database/remote/supabase';
+import { cleanApiKey, type AIProvider } from './AIProvider';
+import { redactSecrets } from '@/core/utils/errors';
+
+export class EdgeFunctionPoolAdapter implements AIProvider {
+  readonly type = 'pool_gemini' as const;
+  private lastActionAt = 0;
+  private inFlight = false;
+
+  constructor(readonly model: string = APP_CONFIG.geminiDefaultModel) {}
+
+  private async callEdgeFunction(payload: Record<string, unknown>, signal?: AbortSignal) {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      apikey: APP_CONFIG.supabasePublishableKey,
+    };
+
+    const client = getSupabaseClient();
+    if (client) {
+      const { data } = await client.auth.getSession();
+      const token = data.session?.access_token;
+      if (!token) {
+        throw new Error('Vui lòng đăng nhập trong Settings → Account để sử dụng Pool Gemini.');
+      }
+      headers.Authorization = `Bearer ${token}`;
+    } else {
+      throw new Error('Supabase chưa được cấu hình.');
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), APP_CONFIG.aiLimits.requestTimeoutMs);
+    if (signal) {
+      signal.addEventListener('abort', () => controller.abort(), { once: true });
+    }
+
+    try {
+      const res = await fetch(APP_CONFIG.geminiPoolUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        text?: string;
+        model?: string;
+        message?: string;
+        error?: string;
+      } | null;
+
+      if (!res.ok || !data || data.ok === false) {
+        const msg = data?.error || `Pool Gemini tạm không khả dụng (HTTP ${res.status}).`;
+        const err = new Error(redactSecrets(msg)) as Error & { httpStatus?: number };
+        err.httpStatus = res.status;
+        throw err;
+      }
+      return data;
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  async generate<T>(request: AIRequest, schema: ZodType<T>): Promise<AIResult<T>> {
+    if (this.inFlight) {
+      throw new Error('Đang có một yêu cầu AI khác đang chạy. Vui lòng chờ hoàn tất.');
+    }
+    const now = Date.now();
+    const gap = now - this.lastActionAt;
+    if (this.lastActionAt > 0 && gap < APP_CONFIG.aiLimits.minActionGapMs) {
+      const waitSec = Math.ceil((APP_CONFIG.aiLimits.minActionGapMs - gap) / 1000);
+      throw new Error(`Vui lòng chờ ${waitSec}s trước lượt gọi AI tiếp theo.`);
+    }
+
+    this.inFlight = true;
+    this.lastActionAt = now;
+    try {
+      const data = await this.callEdgeFunction(
+        {
+          action: 'generate',
+          task_type: request.taskType,
+          system: request.systemPrompt,
+          prompt: request.userPrompt,
+          model: request.model || this.model,
+        },
+        request.signal
+      );
+
+      const text = String(data.text || '').trim();
+      const modelUsed = data.model || request.model || this.model;
+      return {
+        data: schema.parse(text),
+        rawText: text,
+        provider: this.type,
+        model: modelUsed,
+        usageText: `Pool chung · ${modelUsed}`,
+        fromCache: false,
+      };
+    } finally {
+      this.inFlight = false;
+    }
+  }
+
+  async healthCheck(): Promise<AIHealthStatus> {
+    const started = performance.now();
+    try {
+      const data = await this.callEdgeFunction({
+        action: 'generate',
+        system: 'Return valid JSON only.',
+        prompt: 'Return {"ok":true}',
+        model: this.model,
+      });
+      return {
+        ok: true,
+        provider: this.type,
+        model: data.model || this.model,
+        latencyMs: Math.round(performance.now() - started),
+        message: 'Kết nối Pool Gemini thành công.',
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        provider: this.type,
+        model: this.model,
+        latencyMs: Math.round(performance.now() - started),
+        message: err instanceof Error ? redactSecrets(err.message) : 'Pool Gemini tạm bận.',
+      };
+    }
+  }
+
+  async donateKey(rawKey: string, donorName = 'anonymous'): Promise<{ masked: string; message: string }> {
+    const clean = cleanApiKey(rawKey);
+    if (clean.length < 20) {
+      throw new Error('API key Gemini không hợp lệ (quá ngắn).');
+    }
+    const data = await this.callEdgeFunction({
+      action: 'donate',
+      api_key: clean,
+      donor_name: donorName.trim() || 'anonymous',
+    });
+    const masked = clean.length <= 12 ? '••••••' : `${clean.slice(0, 4)}•••${clean.slice(-4)}`;
+    return {
+      masked,
+      message: data.message || `Cảm ơn bạn! Đã gửi key ${masked} vào Pool chung.`,
+    };
+  }
+}

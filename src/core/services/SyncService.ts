@@ -1,0 +1,345 @@
+import type { VocabularyItem } from '@/core/domain/vocabulary';
+import type { UserProgress, PracticeLog } from '@/core/domain/progress';
+import type { VocabularySet, VocabularySetItem } from '@/core/domain/collection';
+import type { SyncStateSnapshot } from '@/core/domain/sync';
+import { VocabularyRepository } from '@/infrastructure/database/local/vocabulary.repository';
+import { ProgressRepository } from '@/infrastructure/database/local/progress.repository';
+import { SyncQueueRepository } from '@/infrastructure/database/local/sync-queue.repository';
+import {
+  RemoteVocabularyRepository,
+  type DetectedSchemaMode,
+} from '@/infrastructure/database/remote/repositories';
+import { getSupabaseClient } from '@/infrastructure/database/remote/supabase';
+import { getErrorMessage, isAuthError, isSchemaMissingError } from '@/core/utils/errors';
+
+/**
+ * Resolves conflict between local and remote UserProgress using revision + updated_at
+ * rather than legacy (correct + wrong) total score (PRD §26.3 & §40.6C).
+ */
+export function mergeProgressRecords(local: UserProgress | undefined, remote: UserProgress): UserProgress {
+  if (!local) return remote;
+  const localTs = new Date(local.updated_at || 0).getTime();
+  const remoteTs = new Date(remote.updated_at || 0).getTime();
+
+  if (remote.revision > local.revision) return remote;
+  if (local.revision > remote.revision) return local;
+  if (remoteTs > localTs) return remote;
+  if (localTs > remoteTs) return local;
+
+  // Exact timestamp tie: preserve higher total activity or higher mastery
+  const localTotal = (local.correct || 0) + (local.wrong || 0);
+  const remoteTotal = (remote.correct || 0) + (remote.wrong || 0);
+  return remoteTotal >= localTotal ? remote : local;
+}
+
+/**
+ * Resolves conflict between local and remote VocabularyItem using revision + updated_at + soft delete tombstone.
+ */
+export function mergeVocabularyItems(local: VocabularyItem | undefined, remote: VocabularyItem): VocabularyItem {
+  if (!local) return remote;
+  const localTs = new Date(local.updated_at || 0).getTime();
+  const remoteTs = new Date(remote.updated_at || 0).getTime();
+  if (remote.revision > local.revision) return remote;
+  if (local.revision > remote.revision) return local;
+  return remoteTs >= localTs ? remote : local;
+}
+
+export class SyncService {
+  private readonly vocabRepo = new VocabularyRepository();
+  private readonly progressRepo = new ProgressRepository();
+  private readonly queueRepo = new SyncQueueRepository();
+  private isSyncing = false;
+  private cachedSchemaMode: DetectedSchemaMode | 'unknown' = 'unknown';
+  private lastSyncedAt: string | null = null;
+  private lastError: string | null = null;
+  private listeners = new Set<(state: SyncStateSnapshot) => void>();
+
+  subscribe(listener: (state: SyncStateSnapshot) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private async emit(overrideStatus?: SyncStateSnapshot['status']): Promise<SyncStateSnapshot> {
+    const counts = await this.queueRepo.getCounts();
+    const client = getSupabaseClient();
+    const session = client ? (await client.auth.getSession()).data.session : null;
+
+    let status: SyncStateSnapshot['status'] = overrideStatus || 'local';
+    if (!overrideStatus) {
+      if (!session?.user) status = 'local';
+      else if (this.isSyncing) status = 'syncing';
+      else if (this.lastError || counts.attention > 0) status = 'error';
+      else if (counts.pending > 0 || counts.failed > 0) status = 'pending';
+      else if (this.lastSyncedAt) status = 'synced';
+      else status = 'pending';
+    }
+
+    const snapshot: SyncStateSnapshot = {
+      status,
+      pendingCount: counts.pending + counts.failed,
+      failedCount: counts.attention + counts.failed,
+      lastSyncedAt: this.lastSyncedAt,
+      lastError: this.lastError,
+      schemaMode: this.cachedSchemaMode,
+    };
+    for (const l of this.listeners) {
+      l(snapshot);
+    }
+    return snapshot;
+  }
+
+  async getSnapshot(): Promise<SyncStateSnapshot> {
+    return this.emit();
+  }
+
+  async queueItemUpsert(item: VocabularyItem): Promise<void> {
+    await this.queueRepo.enqueue({
+      entity_type: 'item',
+      entity_id: item.id,
+      operation: 'upsert',
+      payload: item as unknown as Record<string, unknown>,
+    });
+    await this.emit();
+  }
+
+  async queueItemDelete(item: VocabularyItem): Promise<void> {
+    await this.queueRepo.enqueue({
+      entity_type: 'item',
+      entity_id: item.id,
+      operation: 'delete',
+      payload: item as unknown as Record<string, unknown>,
+    });
+    await this.emit();
+  }
+
+  async queueSetUpsert(set: VocabularySet): Promise<void> {
+    await this.queueRepo.enqueue({
+      entity_type: 'set',
+      entity_id: set.id,
+      operation: 'upsert',
+      payload: set as unknown as Record<string, unknown>,
+    });
+    await this.emit();
+  }
+
+  async queueSetLink(link: VocabularySetItem, op: 'upsert' | 'delete' = 'upsert'): Promise<void> {
+    await this.queueRepo.enqueue({
+      entity_type: 'set_item',
+      entity_id: `${link.set_id}::${link.item_id}`,
+      operation: op,
+      payload: link as unknown as Record<string, unknown>,
+    });
+    await this.emit();
+  }
+
+  async queueProgressAndLog(progress: UserProgress, log: PracticeLog): Promise<void> {
+    await this.queueRepo.enqueue({
+      entity_type: 'progress',
+      entity_id: progress.item_id,
+      operation: 'upsert',
+      payload: progress as unknown as Record<string, unknown>,
+    });
+    await this.queueRepo.enqueue({
+      entity_type: 'log',
+      entity_id: log.id,
+      operation: 'upsert',
+      payload: log as unknown as Record<string, unknown>,
+    });
+    await this.emit();
+  }
+
+  async retryFailedAndSync(): Promise<{ ok: boolean; error?: string }> {
+    await this.queueRepo.resetFailedForManualRetry();
+    this.lastError = null;
+    return this.syncNow({ forceFullPush: true });
+  }
+
+  async syncNow(opts?: { forceFullPush?: boolean }): Promise<{ ok: boolean; error?: string }> {
+    if (this.isSyncing) return { ok: false, error: 'Đang đồng bộ.' };
+    const client = getSupabaseClient();
+    if (!client) {
+      this.lastError = 'Supabase chưa được cấu hình.';
+      await this.emit('local');
+      return { ok: false, error: this.lastError };
+    }
+    const { data: sessionData } = await client.auth.getSession();
+    const user = sessionData?.session?.user;
+    if (!user) {
+      await this.emit('local');
+      return { ok: false, error: 'Chưa đăng nhập.' };
+    }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      await this.emit('pending');
+      return { ok: false, error: 'Thiết bị đang ngoại tuyến. Dữ liệu đã lưu cục bộ.' };
+    }
+
+    this.isSyncing = true;
+    this.lastError = null;
+    await this.emit('syncing');
+
+    const remote = new RemoteVocabularyRepository(client);
+
+    try {
+      const schemaMode = await remote.detectSchemaMode();
+      this.cachedSchemaMode = schemaMode;
+      if (schemaMode === 'missing') {
+        throw new Error(
+          'Chưa tìm thấy bảng dữ liệu trên Supabase. Vui lòng chạy migration trong supabase/migrations/.'
+        );
+      }
+
+      // 1. Flush pending mutation queue in order (items -> sets -> links -> progress -> logs)
+      const ready = await this.queueRepo.getReady();
+      if (ready.length > 0) {
+        const byType = <T>(type: string) => ready.filter((m) => m.entity_type === type) as (typeof ready[number] & { payload: T })[];
+
+        const processGroup = async (
+          muts: typeof ready,
+          fn: () => Promise<void>
+        ) => {
+          if (!muts.length) return;
+          try {
+            await fn();
+            for (const m of muts) {
+              await this.queueRepo.remove(m.id);
+            }
+          } catch (err) {
+            const msg = getErrorMessage(err);
+            const fatal = isAuthError(err) || isSchemaMissingError(err);
+            for (const m of muts) {
+              await this.queueRepo.markRetry(m.id, msg, fatal);
+            }
+            throw err;
+          }
+        };
+
+        const itemMuts = byType<VocabularyItem>('item');
+        await processGroup(itemMuts, async () => {
+          await remote.upsertItems(
+            itemMuts.map((m) => m.payload as unknown as VocabularyItem),
+            user.id,
+            schemaMode
+          );
+        });
+
+        const setMuts = byType<VocabularySet>('set');
+        await processGroup(setMuts, async () => {
+          await remote.upsertSets(
+            setMuts.map((m) => m.payload as unknown as VocabularySet),
+            user.id,
+            schemaMode
+          );
+        });
+
+        const linkUpserts = byType<VocabularySetItem>('set_item').filter((m) => m.operation === 'upsert');
+        await processGroup(linkUpserts, async () => {
+          await remote.upsertSetLinks(
+            linkUpserts.map((m) => m.payload as unknown as VocabularySetItem),
+            user.id,
+            schemaMode
+          );
+        });
+
+        const linkDeletes = byType<VocabularySetItem>('set_item').filter((m) => m.operation === 'delete');
+        await processGroup(linkDeletes, async () => {
+          for (const m of linkDeletes) {
+            const l = m.payload as unknown as VocabularySetItem;
+            await remote.deleteSetLink(l.set_id, l.item_id, user.id, schemaMode);
+          }
+        });
+
+        const progMuts = byType<UserProgress>('progress');
+        await processGroup(progMuts, async () => {
+          await remote.upsertProgress(
+            progMuts.map((m) => m.payload as unknown as UserProgress),
+            user.id,
+            schemaMode
+          );
+        });
+
+        const logMuts = byType<PracticeLog>('log');
+        await processGroup(logMuts, async () => {
+          await remote.appendPracticeLogs(
+            logMuts.map((m) => m.payload as unknown as PracticeLog),
+            user.id,
+            schemaMode
+          );
+        });
+      } else if (opts?.forceFullPush) {
+        const localItems = await this.vocabRepo.getAllItems(true);
+        const localSets = await this.vocabRepo.getAllSets(true);
+        const localLinks = await this.vocabRepo.getAllSetLinks();
+        const localProg = await this.progressRepo.getAllProgress();
+        const localLogs = await this.progressRepo.getAllLogs();
+
+        await remote.upsertItems(localItems, user.id, schemaMode);
+        await remote.upsertSets(localSets, user.id, schemaMode);
+        await remote.upsertSetLinks(localLinks, user.id, schemaMode);
+        await remote.upsertProgress(localProg, user.id, schemaMode);
+        // Upload logs in idempotent chunks of 200 (never silently dropping older logs)
+        for (let i = 0; i < localLogs.length; i += 200) {
+          await remote.appendPracticeLogs(localLogs.slice(i, i + 200), user.id, schemaMode);
+        }
+      }
+
+      // 2. Pull remote state & merge cleanly with conflict resolution
+      const pulled = await remote.pullUserData(user.id, schemaMode);
+
+      const localItemsAll = await this.vocabRepo.getAllItems(true);
+      const localItemMap = new Map(localItemsAll.map((i) => [i.id, i]));
+      const itemsToSave: VocabularyItem[] = [];
+      for (const ri of pulled.items) {
+        const merged = mergeVocabularyItems(localItemMap.get(ri.id), ri);
+        itemsToSave.push(merged);
+      }
+      if (itemsToSave.length) {
+        await this.vocabRepo.putItems(itemsToSave);
+      }
+
+      const localSetsAll = await this.vocabRepo.getAllSets(true);
+      const localSetMap = new Map(localSetsAll.map((s) => [s.id, s]));
+      const setsToSave: VocabularySet[] = [];
+      for (const rs of pulled.sets) {
+        const ls = localSetMap.get(rs.id);
+        if (!ls || new Date(rs.updated_at).getTime() >= new Date(ls.updated_at).getTime()) {
+          setsToSave.push(rs);
+        }
+      }
+      if (setsToSave.length) {
+        await this.vocabRepo.putSets(setsToSave);
+      }
+      if (pulled.links.length) {
+        await this.vocabRepo.putSetLinks(pulled.links);
+      }
+
+      const localProgMap = await this.progressRepo.getProgressMap();
+      const progToSave: UserProgress[] = [];
+      for (const rp of pulled.progress) {
+        const merged = mergeProgressRecords(localProgMap[rp.item_id], rp);
+        progToSave.push(merged);
+      }
+      if (progToSave.length) {
+        await this.progressRepo.putManyProgress(progToSave);
+      }
+
+      if (pulled.logs.length) {
+        await this.progressRepo.appendManyLogs(pulled.logs);
+      }
+
+      const counts = await this.queueRepo.getCounts();
+      this.lastSyncedAt = new Date().toISOString();
+      this.lastError = null;
+      this.isSyncing = false;
+      await this.emit(counts.pending + counts.failed + counts.attention === 0 ? 'synced' : 'pending');
+      return { ok: true };
+    } catch (err) {
+      const msg = getErrorMessage(err, 'Đồng bộ thất bại.');
+      this.lastError = msg;
+      this.isSyncing = false;
+      await this.emit('error');
+      return { ok: false, error: msg };
+    }
+  }
+}
+
+export const syncService = new SyncService();
