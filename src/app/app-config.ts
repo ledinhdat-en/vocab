@@ -44,7 +44,7 @@ export const APP_CONFIG = {
     maxWordsBatch: 40,
     minActionGapMs: 3000,
     requestTimeoutMs: 45000,
-    requestVideoTimeoutMs: 60000,
+    requestVideoTimeoutMs: 120000,
     cacheMaxEntries: 40,
   },
 } as const;

@@ -59,6 +59,11 @@ export function AIStudioPage() {
   const [transcriptMeta, setTranscriptMeta] = useState<string | null>(null);
   const [youtubeInput, setYoutubeInput] = useState('');
   const [fetchingYoutube, setFetchingYoutube] = useState(false);
+  const [youtubeNotice, setYoutubeNotice] = useState<{
+    title: string;
+    canonicalUrl: string;
+    videoId: string;
+  } | null>(null);
 
   // Runtime state
   const [running, setRunning] = useState(false);
@@ -238,7 +243,7 @@ export function AIStudioPage() {
     setTranscriptMeta(`Định dạng: ${parsed.format.toUpperCase()} · ${parsed.lineCount} dòng đã làm sạch`);
   };
 
-  const handleYouTubeImport = async (autoExtract: boolean) => {
+  const handleYouTubeImport = async (autoExtract: boolean, opts?: { skipCaptions?: boolean }) => {
     const videoId = extractYouTubeVideoId(youtubeInput);
     if (!videoId) {
       pushToast(t.aiStudio.youtubeInvalidUrl, 'error');
@@ -246,20 +251,26 @@ export function AIStudioPage() {
     }
 
     const canonicalUrl = toCanonicalYouTubeUrl(videoId);
+    setYoutubeNotice(null);
     setFetchingYoutube(true);
     setRunning(autoExtract);
-    setStageText(t.aiStudio.youtubeFetching);
+    setStageText(opts?.skipCaptions ? t.aiStudio.youtubeAnalyzingVideo : t.aiStudio.youtubeFetching);
     setTranscriptUrl(canonicalUrl);
 
     try {
       const cfg = getAIRuntimeConfig();
-      // If user has private Gemini key and is not signed in, skip caption proxy when auto-extracting
       const user = useAppStore.getState().user;
-      if (autoExtract && !user && cfg.provider === 'private_gemini') {
+      const shouldGoDirectToGemini =
+        autoExtract &&
+        (opts?.skipCaptions || (!user && cfg.provider === 'private_gemini')) &&
+        cfg.provider !== 'private_deepinfra';
+
+      if (shouldGoDirectToGemini) {
         setStageText(t.aiStudio.youtubeAnalyzingVideo);
+        const videoTitle = transcriptTitle.trim() || `YouTube (${videoId})`;
         const fallbackRes = await aiService.extractFromYouTubeVideo(
           canonicalUrl,
-          transcriptTitle.trim() || `YouTube (${videoId})`,
+          videoTitle,
           cfg,
           items,
           setStageText
@@ -270,9 +281,9 @@ export function AIStudioPage() {
           candidates: fallbackRes.candidates,
           usageText: fallbackRes.usageText,
           droppedCount: fallbackRes.droppedCount,
-          defaultSetTitle: `YouTube (${videoId})`,
+          defaultSetTitle: videoTitle,
           sourceType: 'transcript',
-          sourceTitle: `YouTube (${videoId})`,
+          sourceTitle: videoTitle,
           sourceUrl: canonicalUrl,
         });
         await refreshAIHistory();
@@ -326,14 +337,17 @@ export function AIStudioPage() {
       if (fetched.title) setTranscriptTitle(fetched.title);
 
       // Automatic fallback to native Gemini public YouTube video understanding
+      const isCaptionUnavailable =
+        fetched.code === 'NO_CAPTIONS' ||
+        fetched.code === 'BLOCKED' ||
+        fetched.code === 'EMPTY_CAPTIONS' ||
+        fetched.code === 'NETWORK_ERROR' ||
+        fetched.code === 'SERVER_ERROR';
+
       const canFallbackToGemini =
         autoExtract &&
-        (cfg.provider === 'pool_gemini' || cfg.provider === 'private_gemini') &&
-        (fetched.code === 'NO_CAPTIONS' ||
-          fetched.code === 'BLOCKED' ||
-          fetched.code === 'EMPTY_CAPTIONS' ||
-          fetched.code === 'NETWORK_ERROR' ||
-          fetched.code === 'SERVER_ERROR');
+        isCaptionUnavailable &&
+        (cfg.provider === 'pool_gemini' || cfg.provider === 'private_gemini');
 
       if (canFallbackToGemini) {
         setStageText(t.aiStudio.youtubeAnalyzingVideo);
@@ -357,6 +371,18 @@ export function AIStudioPage() {
           sourceUrl: canonicalUrl,
         });
         await refreshAIHistory();
+        return;
+      }
+
+      if (isCaptionUnavailable) {
+        setYoutubeNotice({
+          title: fetched.title || `YouTube (${videoId})`,
+          canonicalUrl,
+          videoId,
+        });
+        if (autoExtract && cfg.provider === 'private_deepinfra') {
+          pushToast(t.aiStudio.youtubeDeepInfraNoVideo, 'error');
+        }
         return;
       }
 
@@ -553,6 +579,22 @@ export function AIStudioPage() {
             </div>
             {fetchingYoutube && stageText ? (
               <p className="text-[11px] font-medium text-primary animate-fade-in">{stageText}</p>
+            ) : null}
+            {youtubeNotice && !fetchingYoutube ? (
+              <div className="p-3 rounded-[9px] bg-warning-soft border border-warning/30 space-y-2 text-xs">
+                <p className="text-text-primary leading-relaxed">{t.aiStudio.youtubeBlockedBanner}</p>
+                {aiProvider !== 'private_deepinfra' ? (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={running}
+                    onClick={() => void handleYouTubeImport(true, { skipCaptions: true })}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>{t.aiStudio.youtubeAnalyzeDirectly}</span>
+                  </Button>
+                ) : null}
+              </div>
             ) : null}
           </div>
 
