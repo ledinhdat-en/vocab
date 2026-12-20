@@ -11,6 +11,7 @@ import type { CommunityPack, CommunityPackItemSnapshot, VocabularySet, Vocabular
 import type { PracticeLog, PracticeSession, UserProgress } from '@/core/domain/progress';
 import { normalizeRawVocabularyItem } from '@/core/schemas/vocabulary.schema';
 import { isSchemaMissingError } from '@/core/utils/errors';
+import { normalizeAnswer } from '@/core/utils/normalize';
 import { uid } from '@/core/utils/id';
 
 export type DetectedSchemaMode = 'v2' | 'legacy' | 'missing';
@@ -694,6 +695,133 @@ export class RemoteVocabularyRepository {
         items: grouped.get(String(s.id)) || [],
       }))
       .filter((p) => p.items.length > 0);
+  }
+
+  /**
+   * Merges selected words into an EXISTING owned community pack instead of creating a new one.
+   * - Words already in the pack (same normalized term) are refreshed with the latest snapshot.
+   * - New words are appended; words not selected are kept (never silently removed).
+   * - Optionally absorbs the owner's other packs (dedupe) and deletes them afterwards.
+   * Safe swap: new rows are inserted at fresh positions first, old rows are deleted only after
+   * every insert succeeds, so a network failure never leaves the public pack empty.
+   */
+  async mergeIntoCommunityPack(params: {
+    packId: string;
+    userId: string;
+    title: string;
+    description: string;
+    items: VocabularyItem[];
+    absorbPackIds?: string[];
+  }): Promise<{ total: number; added: number; updated: number; removedPacks: number }> {
+    const absorbIds = (params.absorbPackIds || []).filter((id) => id && id !== params.packId);
+    const allPackIds = [params.packId, ...absorbIds];
+
+    // Verify ownership up front (RLS also enforces this server-side)
+    const { data: ownedPacks, error: ownErr } = await this.client
+      .from('community_packs')
+      .select('id')
+      .eq('owner_id', params.userId)
+      .in('id', allPackIds);
+    if (ownErr) throw ownErr;
+    const ownedSet = new Set(((ownedPacks || []) as { id: string }[]).map((p) => String(p.id)));
+    if (!ownedSet.has(params.packId)) {
+      throw new Error('Bạn chỉ có thể cập nhật bộ từ do chính mình chia sẻ.');
+    }
+    const validAbsorbIds = absorbIds.filter((id) => ownedSet.has(id));
+
+    const { data: rows, error: rowsErr } = await this.client
+      .from('community_pack_items')
+      .select('pack_id, position, item_data')
+      .in('pack_id', [params.packId, ...validAbsorbIds]);
+    if (rowsErr) throw rowsErr;
+
+    const typedRows = (rows || []) as { pack_id: string; position: number; item_data: Record<string, unknown> }[];
+    const targetRows = typedRows
+      .filter((r) => r.pack_id === params.packId)
+      .sort((a, b) => (a.position || 0) - (b.position || 0));
+    const absorbRows = typedRows
+      .filter((r) => r.pack_id !== params.packId)
+      .sort((a, b) => a.pack_id.localeCompare(b.pack_id) || (a.position || 0) - (b.position || 0));
+
+    const keyOf = (term: unknown) => normalizeAnswer(String(term || ''));
+    const merged = new Map<string, Record<string, unknown>>();
+    for (const r of [...targetRows, ...absorbRows]) {
+      const k = keyOf(r.item_data?.term);
+      if (k && !merged.has(k)) merged.set(k, r.item_data);
+    }
+    const existingKeys = new Set(merged.keys());
+
+    let added = 0;
+    let updated = 0;
+    for (const it of params.items) {
+      const k = keyOf(it.term);
+      if (!k) continue;
+      if (existingKeys.has(k)) updated += 1;
+      else added += 1;
+      merged.set(k, toSnapshot(it) as unknown as Record<string, unknown>);
+    }
+
+    const finalList = Array.from(merged.values());
+    if (finalList.length > 1000) throw new Error('Mỗi bộ chia sẻ tối đa 1000 từ.');
+
+    const oldMaxPos = targetRows.reduce((m, r) => Math.max(m, Number(r.position) || 0), -1);
+    const base = oldMaxPos + 1;
+    const newRows = finalList.map((data, i) => ({
+      pack_id: params.packId,
+      position: base + i,
+      item_data: data,
+    }));
+
+    try {
+      for (let i = 0; i < newRows.length; i += 200) {
+        const { error } = await this.client.from('community_pack_items').insert(newRows.slice(i, i + 200));
+        if (error) throw error;
+      }
+    } catch (err) {
+      // Roll back partially inserted rows; the old snapshot stays intact
+      await this.client
+        .from('community_pack_items')
+        .delete()
+        .eq('pack_id', params.packId)
+        .gte('position', base);
+      throw err;
+    }
+
+    if (oldMaxPos >= 0) {
+      const { error: delErr } = await this.client
+        .from('community_pack_items')
+        .delete()
+        .eq('pack_id', params.packId)
+        .lt('position', base);
+      if (delErr) throw delErr;
+    }
+
+    const now = new Date().toISOString();
+    const { error: packErr } = await this.client
+      .from('community_packs')
+      .update({
+        title: params.title.trim().slice(0, 120),
+        description: params.description.trim().slice(0, 500),
+        status: 'published',
+        published_at: now,
+        updated_at: now,
+      })
+      .eq('id', params.packId)
+      .eq('owner_id', params.userId);
+    if (packErr) throw packErr;
+
+    let removedPacks = 0;
+    if (validAbsorbIds.length) {
+      const { error: rmErr } = await this.client
+        .from('community_packs')
+        .delete()
+        .eq('owner_id', params.userId)
+        .in('id', validAbsorbIds);
+      if (rmErr) throw rmErr;
+      removedPacks = validAbsorbIds.length;
+    }
+
+    return { total: finalList.length, added, updated, removedPacks };
   }
 
   async publishCommunityPack(params: {

@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Globe, RefreshCw, Eye, Download, Share2, Search } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
-import { Input, Textarea } from '@/components/ui/Input';
+import { Input, Select, Textarea } from '@/components/ui/Input';
 import { Modal } from '@/components/ui/Dialog';
 import { EmptyState, ErrorState, LoadingState } from '@/components/common/States';
 import { useAppStore } from '@/stores/app.store';
@@ -13,7 +13,11 @@ import { RemoteVocabularyRepository } from '@/infrastructure/database/remote/rep
 import type { CommunityPack } from '@/core/domain/collection';
 import { createManualVocabularyItem, detectDuplicates } from '@/core/services/VocabularyService';
 import { getErrorMessage } from '@/core/utils/errors';
+import { normalizeAnswer } from '@/core/utils/normalize';
 import { useI18n } from '@/core/i18n/useI18n';
+
+const fill = (tpl: string, vars: Record<string, string | number>) =>
+  tpl.replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? ''));
 
 export function CommunityTab({ onImported }: { onImported: () => void }) {
   const user = useAppStore((s) => s.user);
@@ -30,6 +34,8 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
   const [pubDesc, setPubDesc] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [publishing, setPublishing] = useState(false);
+  const [targetPackId, setTargetPackId] = useState<string>('__new__');
+  const [absorbOthers, setAbsorbOthers] = useState(false);
 
   const query = useQuery({
     queryKey: ['community_packs'],
@@ -54,6 +60,37 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
         p.author_label.toLowerCase().includes(q)
     );
   }, [query.data, search]);
+
+  // Packs owned by the signed-in user (largest first) — sharing defaults to updating these
+  const myPacks = useMemo(
+    () =>
+      (query.data || [])
+        .filter((p) => user && p.owner_id === user.id)
+        .sort((a, b) => b.items.length - a.items.length),
+    [query.data, user]
+  );
+  const otherMyPacks = myPacks.filter((p) => p.id !== targetPackId);
+
+  const mergePreview = useMemo(() => {
+    if (targetPackId === '__new__') return null;
+    const target = myPacks.find((p) => p.id === targetPackId);
+    if (!target) return null;
+    const keys = new Set<string>();
+    const sources = absorbOthers ? [target, ...otherMyPacks] : [target];
+    for (const p of sources) for (const it of p.items) keys.add(normalizeAnswer(it.term));
+    let added = 0;
+    let updated = 0;
+    const seen = new Set<string>();
+    for (const it of items) {
+      if (!selectedIds.has(it.id)) continue;
+      const k = normalizeAnswer(it.term);
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      if (keys.has(k)) updated += 1;
+      else added += 1;
+    }
+    return { added, updated, total: keys.size + added };
+  }, [targetPackId, myPacks, otherMyPacks, absorbOthers, items, selectedIds]);
 
   const handleImportPack = async (pack: CommunityPack) => {
     const fresh = [];
@@ -103,7 +140,30 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
     setPubTitle(`Bộ từ của @${getUsername()}`);
     setPubDesc('');
     setSelectedIds(new Set(items.map((i) => i.id)));
+    const primary = myPacks[0];
+    if (primary) {
+      setTargetPackId(primary.id);
+      setPubTitle(primary.title);
+      setPubDesc(primary.description);
+      setAbsorbOthers(myPacks.length > 1);
+    } else {
+      setTargetPackId('__new__');
+      setAbsorbOthers(false);
+    }
     setPublishOpen(true);
+  };
+
+  const changeTarget = (id: string) => {
+    setTargetPackId(id);
+    const pack = myPacks.find((p) => p.id === id);
+    if (pack) {
+      setPubTitle(pack.title);
+      setPubDesc(pack.description);
+    } else {
+      setPubTitle(`Bộ từ của @${getUsername()}`);
+      setPubDesc('');
+      setAbsorbOthers(false);
+    }
   };
 
   const handlePublish = async () => {
@@ -121,6 +181,28 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
         throw new Error('Chưa tạo bảng dữ liệu trên Supabase.');
       }
       const chosen = items.filter((i) => selectedIds.has(i.id));
+      if (targetPackId !== '__new__' && schemaMode === 'v2') {
+        const res = await repo.mergeIntoCommunityPack({
+          packId: targetPackId,
+          userId: user.id,
+          title: pubTitle.trim(),
+          description: pubDesc.trim(),
+          items: chosen,
+          absorbPackIds: absorbOthers ? otherMyPacks.map((p) => p.id) : [],
+        });
+        pushToast(
+          fill(t.vocabulary.shareUpdatedToast, {
+            title: pubTitle.trim(),
+            added: res.added,
+            updated: res.updated,
+            total: res.total,
+          }),
+          'success'
+        );
+        setPublishOpen(false);
+        void query.refetch();
+        return;
+      }
       await repo.publishCommunityPack({
         userId: user.id,
         authorLabel: getUsername() || 'member',
@@ -187,7 +269,12 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
               <div className="space-y-2">
                 <div className="flex items-start justify-between gap-2">
                   <h3 className="text-sm font-semibold">{pack.title}</h3>
-                  <Badge tone="primary">{pack.items.length} từ</Badge>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {user && pack.owner_id === user.id ? (
+                      <Badge tone="success">{t.vocabulary.ownPackBadge}</Badge>
+                    ) : null}
+                    <Badge tone="primary">{pack.items.length} từ</Badge>
+                  </div>
                 </div>
                 {pack.description ? (
                   <p className="text-xs text-text-secondary line-clamp-2">{pack.description}</p>
@@ -266,6 +353,37 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
         description={t.vocabulary.shareDesc}
       >
         <div className="p-5 space-y-4">
+          {myPacks.length > 0 ? (
+            <div className="space-y-2">
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-text-secondary">{t.vocabulary.shareTargetLabel}</span>
+                <Select value={targetPackId} onChange={(e) => changeTarget(e.target.value)}>
+                  {myPacks.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {t.vocabulary.shareTargetExisting}: {p.title} ({p.items.length})
+                    </option>
+                  ))}
+                  <option value="__new__">{t.vocabulary.shareTargetNew}</option>
+                </Select>
+              </label>
+              {targetPackId !== '__new__' && otherMyPacks.length > 0 ? (
+                <label className="flex items-start gap-2 text-xs text-text-primary cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={absorbOthers}
+                    onChange={(e) => setAbsorbOthers(e.target.checked)}
+                    className="mt-0.5 rounded accent-primary"
+                  />
+                  <span>{fill(t.vocabulary.shareMergeOthers, { n: otherMyPacks.length })}</span>
+                </label>
+              ) : null}
+              {mergePreview ? (
+                <div className="px-3 py-2 rounded-[9px] bg-primary-soft text-primary text-xs font-medium">
+                  {fill(t.vocabulary.shareDiffSummary, mergePreview)}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           <Input value={pubTitle} onChange={(e) => setPubTitle(e.target.value)} placeholder="Tên bộ từ chia sẻ" />
           <Textarea
             rows={2}
@@ -325,7 +443,11 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
               {t.common.cancel}
             </Button>
             <Button variant="primary" disabled={publishing} onClick={() => void handlePublish()}>
-              {publishing ? t.vocabulary.publishing : t.vocabulary.publish}
+              {publishing
+                ? t.vocabulary.publishing
+                : targetPackId !== '__new__'
+                  ? t.vocabulary.shareUpdateBtn
+                  : t.vocabulary.publish}
             </Button>
           </div>
         </div>
