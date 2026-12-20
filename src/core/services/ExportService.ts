@@ -1,4 +1,8 @@
-import type { VocabularyItem } from '@/core/domain/vocabulary';
+import {
+  deriveVerificationStatus,
+  inferExpressionType,
+  type VocabularyItem,
+} from '@/core/domain/vocabulary';
 import type { VocabularySet, VocabularySetItem } from '@/core/domain/collection';
 import type { PracticeLog, UserProgress } from '@/core/domain/progress';
 import { normalizeRawVocabularyItem } from '@/core/schemas/vocabulary.schema';
@@ -14,10 +18,23 @@ export interface LexiFlowBackupPayload {
 }
 
 export function buildJsonBackup(data: Omit<LexiFlowBackupPayload, 'schema_version' | 'exported_at'>): string {
+  const enrichedItems = data.items.map((it) => ({
+    ...it,
+    expression_type: inferExpressionType({
+      term: it.term,
+      pos: it.pos,
+      item_type: it.item_type,
+      explicit: it.expression_type,
+    }),
+    verification_status: deriveVerificationStatus(it),
+    verified_fields: it.verified_fields ?? it.ai_meta?.verified_fields ?? [],
+    confidence: null,
+  }));
   const payload: LexiFlowBackupPayload = {
     schema_version: '2.0',
     exported_at: new Date().toISOString(),
     ...data,
+    items: enrichedItems,
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -37,19 +54,24 @@ function escapeTsvCell(val: unknown): string {
 export function exportItemsToCsv(items: VocabularyItem[], progressMap: Record<string, UserProgress> = {}): string {
   const headers = [
     'term',
+    'expression_type',
     'pos',
     'ipa',
     'meanings_vi',
     'definition_en',
+    'usage_note',
     'collocations',
     'synonyms',
     'antonyms',
+    'original_sentence',
     'example_en',
     'example_vi',
     'tags',
     'difficulty',
+    'verification_status',
     'status',
     'mastery',
+    'source_type',
     'source_title',
   ];
   const rows = items.map((it) => {
@@ -57,19 +79,29 @@ export function exportItemsToCsv(items: VocabularyItem[], progressMap: Record<st
     const ex = it.examples[0];
     return [
       it.term,
+      inferExpressionType({
+        term: it.term,
+        pos: it.pos,
+        item_type: it.item_type,
+        explicit: it.expression_type,
+      }),
       it.pos,
       it.ipa,
       it.meanings_vi.join('; '),
       it.definition_en,
+      it.usage_note || '',
       it.collocations.join('; '),
       it.synonyms.join('; '),
       it.antonyms.join('; '),
+      it.original_sentence || '',
       ex?.en || '',
       ex?.vi || '',
       it.tags.join('; '),
       it.difficulty,
+      deriveVerificationStatus(it),
       p?.status || 'new',
       p?.mastery ?? 0,
+      it.source_type || 'manual',
       it.source_title || '',
     ]
       .map(escapeCsvCell)

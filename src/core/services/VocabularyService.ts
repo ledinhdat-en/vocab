@@ -1,4 +1,11 @@
-import type { DuplicateMatch, VocabularyItem } from '@/core/domain/vocabulary';
+import {
+  inferExpressionType,
+  type DuplicateMatch,
+  type ExpressionType,
+  type VerifiableField,
+  type VerificationStatus,
+  type VocabularyItem,
+} from '@/core/domain/vocabulary';
 import type { VocabularySet, VocabularySetItem } from '@/core/domain/collection';
 import { canonicalSpellingKey, normalizeAnswer, normalizeVietnamese, slugify } from '@/core/utils/normalize';
 import { uid } from '@/core/utils/id';
@@ -118,8 +125,12 @@ export function createManualVocabularyItem(params: {
   term: string;
   meaningsVi?: string[];
   pos?: string;
+  expressionType?: ExpressionType;
   ipa?: string;
   definitionEn?: string;
+  senseLabel?: string;
+  usageNote?: string;
+  acceptedAnswers?: string[];
   collocations?: string[];
   synonyms?: string[];
   antonyms?: string[];
@@ -133,6 +144,8 @@ export function createManualVocabularyItem(params: {
   sourceType?: VocabularyItem['source_type'];
   aiGenerated?: boolean;
   aiMeta?: VocabularyItem['ai_meta'];
+  verificationStatus?: VerificationStatus;
+  verifiedFields?: VerifiableField[];
   forceNewId?: boolean;
 }): VocabularyItem {
   const now = new Date().toISOString();
@@ -140,17 +153,36 @@ export function createManualVocabularyItem(params: {
   const baseSlug = slugify(term);
   const id = params.forceNewId ? `${baseSlug}_${uid('sense').slice(-6)}` : `${baseSlug}_${Math.random().toString(36).slice(2, 6)}`;
   const meanings = (params.meaningsVi || []).map((m) => m.trim()).filter(Boolean);
+  const pos = (params.pos || '').trim();
+  const item_type: VocabularyItem['item_type'] = term.includes(' ') ? 'phrase' : 'word';
+  const expression_type = inferExpressionType({
+    term,
+    pos,
+    item_type,
+    explicit: params.expressionType,
+  });
+  const ai_generated = Boolean(params.aiGenerated);
+  const verification_status: VerificationStatus =
+    params.verificationStatus ?? (ai_generated ? 'unverified' : 'human_verified');
+  const verified_fields: VerifiableField[] =
+    params.verifiedFields ?? (ai_generated ? [] : ['pos', 'meanings_vi']);
+  const accepted = Array.from(
+    new Set([term, ...(params.acceptedAnswers || []).map((a) => a.trim()).filter(Boolean)])
+  );
 
   return {
     id,
     term,
     normalized_term: normalizeAnswer(term),
-    item_type: term.includes(' ') ? 'phrase' : 'word',
-    pos: (params.pos || '').trim(),
+    item_type,
+    expression_type,
+    pos,
     ipa: (params.ipa || '').trim(),
     meanings_vi: meanings.length ? meanings : ['(chưa bổ sung nghĩa)'],
     definition_en: (params.definitionEn || '').trim(),
-    accepted_answers: [term],
+    sense_label: params.senseLabel?.trim() || null,
+    usage_note: params.usageNote?.trim() || null,
+    accepted_answers: accepted,
     synonyms: (params.synonyms || []).map((s) => s.trim()).filter(Boolean),
     antonyms: (params.antonyms || []).map((s) => s.trim()).filter(Boolean),
     collocations: (params.collocations || []).map((s) => s.trim()).filter(Boolean),
@@ -162,11 +194,24 @@ export function createManualVocabularyItem(params: {
     source_title: params.sourceTitle?.trim() || null,
     source_url: params.sourceUrl?.trim() || null,
     source_type: params.sourceType || 'manual',
-    ai_generated: Boolean(params.aiGenerated),
-    ai_meta: params.aiMeta || {
-      generated_by: params.aiGenerated ? 'ai' : 'manual',
-      review_status: params.aiGenerated ? 'unreviewed' : 'edited',
-    },
+    ai_generated,
+    ai_meta: params.aiMeta
+      ? {
+          ...params.aiMeta,
+          verification_status,
+          verified_fields,
+          confidence: null,
+        }
+      : {
+          generated_by: ai_generated ? 'ai' : 'manual',
+          review_status: ai_generated ? 'unreviewed' : 'verified',
+          verification_status,
+          verified_fields,
+          confidence: null,
+        },
+    verification_status,
+    verified_fields,
+    confidence: null,
     revision: 1,
     created_at: now,
     updated_at: now,

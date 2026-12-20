@@ -1,14 +1,24 @@
 import { z } from 'zod';
 import { APP_CONFIG } from '@/app/app-config';
 import type { AIProviderType } from '@/core/domain/settings';
-import type { AICandidateItem, AIGenerationHistoryEntry, AIHealthStatus, AITaskType } from '@/core/domain/ai';
-import type { VocabularyItem } from '@/core/domain/vocabulary';
+import type {
+  AIAuditDiffEntry,
+  AICandidateItem,
+  AIGenerationHistoryEntry,
+  AIHealthStatus,
+  AITaskType,
+} from '@/core/domain/ai';
+import { inferExpressionType, type VocabularyItem } from '@/core/domain/vocabulary';
 import {
   AI_SCHEMA_VERSION,
   parseAndValidateAIJson,
   runSemanticValidation,
   type AIVocabularyItemOutput,
 } from '@/core/schemas/ai-output.schema';
+import {
+  hasTautologicalRootRepetition,
+  isAwkwardAntonym,
+} from '@/core/services/VocabQualityService';
 import { detectDuplicates } from '@/core/services/VocabularyService';
 import { AIHistoryRepository } from '@/infrastructure/database/local/ai-history.repository';
 import { hashString, normalizeAnswer } from '@/core/utils/normalize';
@@ -230,7 +240,25 @@ export class AIService {
       if (!normKey || seenBatchNorms.has(normKey)) continue;
       seenBatchNorms.add(normKey);
 
-      const warnings = runSemanticValidation(item);
+      const cleanedAntonyms = item.antonyms.filter((a) => !isAwkwardAntonym(a));
+      const cleanedCollocations = item.collocations.filter(
+        (c) => !hasTautologicalRootRepetition(c)
+      );
+      const item_type = item.item_type ?? (item.term.includes(' ') ? 'phrase' : 'word');
+      const expression_type = inferExpressionType({
+        term: item.term,
+        pos: item.pos,
+        item_type,
+        explicit: item.expression_type,
+      });
+      const sanitizedOutput: AIVocabularyItemOutput = {
+        ...item,
+        item_type,
+        expression_type,
+        antonyms: cleanedAntonyms,
+        collocations: cleanedCollocations,
+      };
+      const warnings = runSemanticValidation(sanitizedOutput);
       const dupes = detectDuplicates(item.term, item.pos, existingItems);
       const primaryDupe = dupes[0];
       const autoSelectDupe = primaryDupe ? isIncompleteVocabularyItem(primaryDupe.item) : false;
@@ -238,15 +266,18 @@ export class AIService {
       candidates.push({
         tempId: uid('cand'),
         term: item.term,
-        item_type: item.item_type ?? (item.term.includes(' ') ? 'phrase' : 'word'),
+        item_type,
+        expression_type,
         pos: item.pos || '',
         ipa: item.ipa || '',
         meanings_vi: item.meanings_vi,
         definition_en: item.definition_en || '',
+        sense_label: item.sense_label,
+        usage_note: item.usage_note,
         accepted_answers: item.accepted_answers.length ? item.accepted_answers : [item.term],
         synonyms: item.synonyms,
-        antonyms: item.antonyms,
-        collocations: item.collocations,
+        antonyms: cleanedAntonyms,
+        collocations: cleanedCollocations,
         examples: item.examples.map((e) => ({
           en: e.en,
           vi: e.vi || '',
@@ -832,6 +863,252 @@ export class AIService {
       z.string()
     );
     return cleanExplanationText(res.rawText || res.data);
+  }
+
+  async auditVocabularyBatch(
+    targets: VocabularyItem[],
+    cfg: AIRuntimeConfig,
+    opts?: { signal?: AbortSignal; onStage?: (stage: string) => void }
+  ): Promise<{
+    historyId: string;
+    diffs: AIAuditDiffEntry[];
+    usageText: string;
+    model: string;
+  }> {
+    if (!targets.length) {
+      throw new Error('Không có mục từ nào để kiểm định.');
+    }
+
+    // Sub-batches of 8 items keep each request around ~3–5s (<10s Edge Function timeout)
+    const BATCH_SIZE = 8;
+    const batches: VocabularyItem[][] = [];
+    for (let i = 0; i < targets.length; i += BATCH_SIZE) {
+      batches.push(targets.slice(i, i + BATCH_SIZE));
+    }
+
+    const historyId = uid('aih');
+    const inputTitle = `Audit (${targets.length} items)`;
+    const inputHash = hashString(targets.map((t) => `${t.id}:${t.revision}`).join('|'));
+    let activeModel = this.getModelForProvider(cfg);
+    let lastUsageText = '';
+    const diffs: AIAuditDiffEntry[] = [];
+
+    const sameList = (a: string[], b: string[]) =>
+      a.length === b.length && a.every((v, idx) => v.trim() === (b[idx] || '').trim());
+
+    try {
+      for (let bIdx = 0; bIdx < batches.length; bIdx += 1) {
+        if (opts?.signal?.aborted) {
+          throw new DOMException('Aborted', 'AbortError');
+        }
+        const sub = batches[bIdx]!;
+        opts?.onStage?.(
+          batches.length > 1
+            ? `Đang kiểm định lô ${bIdx + 1}/${batches.length} (${diffs.length}/${targets.length})...`
+            : `Đang kiểm định ${sub.length} mục từ bằng AI...`
+        );
+
+        const compactPayload = sub.map((item) => ({
+          id: item.id,
+          term: item.term,
+          pos: item.pos,
+          expression_type:
+            item.expression_type ??
+            inferExpressionType({
+              term: item.term,
+              pos: item.pos,
+              item_type: item.item_type,
+            }),
+          ipa: item.ipa,
+          meanings_vi: item.meanings_vi,
+          definition_en: item.definition_en,
+          collocations: item.collocations,
+          antonyms: item.antonyms,
+          original_sentence: item.original_sentence || null,
+        }));
+
+        const userPrompt = PROMPTS.vocabAudit.buildUser(compactPayload);
+        let chunkItems: AIVocabularyItemOutput[] = [];
+
+        try {
+          const res = await this.callSingleChunk({
+            taskType: 'vocab_audit',
+            systemPrompt: PROMPTS.vocabAudit.systemPrompt,
+            userPrompt,
+            cacheInputKey: `audit::${inputHash}::${bIdx}`,
+            promptVersion: PROMPTS.vocabAudit.version,
+            cfg,
+            modelOverride: activeModel,
+            skipCache: true,
+            temperature: 0.2,
+            signal: opts?.signal,
+          });
+          if (res.modelUsed && res.modelUsed !== activeModel) {
+            activeModel = res.modelUsed;
+          }
+          lastUsageText = res.usageText;
+          chunkItems = res.items;
+        } catch (err) {
+          const isAbort =
+            (err instanceof DOMException && err.name === 'AbortError') ||
+            (err instanceof Error && err.name === 'AbortError');
+          if (isAbort) throw err;
+
+          const canRetryLite =
+            (cfg.provider === 'pool_gemini' || cfg.provider === 'private_gemini') &&
+            activeModel !== 'gemini-3.5-flash-lite';
+          if (canRetryLite) {
+            activeModel = 'gemini-3.5-flash-lite';
+            const retryRes = await this.callSingleChunk({
+              taskType: 'vocab_audit',
+              systemPrompt: PROMPTS.vocabAudit.systemPrompt,
+              userPrompt,
+              cacheInputKey: `audit::${inputHash}::${bIdx}::lite`,
+              promptVersion: PROMPTS.vocabAudit.version,
+              cfg,
+              modelOverride: activeModel,
+              skipCache: true,
+              temperature: 0.2,
+              signal: opts?.signal,
+            });
+            lastUsageText = retryRes.usageText;
+            chunkItems = retryRes.items;
+          } else if (diffs.length === 0 && bIdx === batches.length - 1) {
+            throw err;
+          }
+        }
+
+        const byId = new Map<string, AIVocabularyItemOutput>();
+        for (const out of chunkItems) {
+          if (out.id) byId.set(out.id, out);
+        }
+
+        for (let idx = 0; idx < sub.length; idx += 1) {
+          const orig = sub[idx]!;
+          const out =
+            byId.get(orig.id) ??
+            chunkItems.find((c) => normalizeAnswer(c.term) === normalizeAnswer(orig.term)) ??
+            (chunkItems.length === sub.length ? chunkItems[idx] : undefined);
+          if (!out) continue;
+
+          const origExpr =
+            orig.expression_type ??
+            inferExpressionType({
+              term: orig.term,
+              pos: orig.pos,
+              item_type: orig.item_type,
+            });
+
+          const propTerm = out.term.trim() || orig.term;
+          const propPos = out.pos.trim() || orig.pos;
+          const propExpr = inferExpressionType({
+            term: propTerm,
+            pos: propPos,
+            item_type: propTerm.includes(' ') ? 'phrase' : 'word',
+            explicit: out.expression_type,
+          });
+          const propIpa = out.ipa.trim() || orig.ipa;
+          const propMeanings = out.meanings_vi.length ? out.meanings_vi : orig.meanings_vi;
+          const propDef = out.definition_en.trim() || orig.definition_en;
+          const propCollocations = out.collocations.filter(
+            (c) => !hasTautologicalRootRepetition(c)
+          );
+          const propAntonyms = out.antonyms.filter((a) => !isAwkwardAntonym(a));
+          const propUsageNote = (out.usage_note ?? orig.usage_note ?? '').trim();
+          const propAccepted = Array.from(
+            new Set([
+              propTerm,
+              orig.term,
+              ...(orig.accepted_answers || []),
+              ...(out.accepted_answers || []),
+            ].map((x) => x.trim()).filter(Boolean))
+          );
+
+          const changed =
+            propTerm !== orig.term ||
+            propPos.toLowerCase() !== orig.pos.toLowerCase() ||
+            propExpr !== origExpr ||
+            propIpa !== orig.ipa ||
+            !sameList(propMeanings, orig.meanings_vi) ||
+            propDef !== orig.definition_en ||
+            !sameList(propCollocations, orig.collocations) ||
+            !sameList(propAntonyms, orig.antonyms) ||
+            propUsageNote !== (orig.usage_note || '').trim();
+
+          diffs.push({
+            id: orig.id,
+            original: {
+              term: orig.term,
+              pos: orig.pos,
+              expression_type: origExpr,
+              ipa: orig.ipa,
+              meanings_vi: orig.meanings_vi,
+              definition_en: orig.definition_en,
+              synonyms: orig.synonyms,
+              antonyms: orig.antonyms,
+              collocations: orig.collocations,
+              usage_note: orig.usage_note || '',
+            },
+            proposed: {
+              term: propTerm,
+              pos: propPos,
+              expression_type: propExpr,
+              ipa: propIpa,
+              meanings_vi: propMeanings,
+              definition_en: propDef,
+              accepted_answers: propAccepted,
+              synonyms: out.synonyms.length ? out.synonyms : orig.synonyms,
+              antonyms: propAntonyms,
+              collocations: propCollocations,
+              usage_note: propUsageNote,
+            },
+            changed,
+            issuesFixed: out.reasons || [],
+            selected: true,
+          });
+        }
+      }
+
+      await this.historyRepo.add({
+        id: historyId,
+        task_type: 'vocab_audit',
+        input_title: inputTitle,
+        input_hash: inputHash,
+        provider: cfg.provider,
+        model: activeModel,
+        prompt_version: PROMPTS.vocabAudit.version,
+        status: 'success',
+        generated_count: diffs.length,
+        saved_count: 0,
+        created_at: new Date().toISOString(),
+      });
+
+      return {
+        historyId,
+        diffs,
+        usageText: batches.length > 1 ? `${lastUsageText} · ${batches.length} lô` : lastUsageText,
+        model: activeModel,
+      };
+    } catch (err) {
+      const cancelled =
+        (err instanceof DOMException && err.name === 'AbortError') ||
+        (err instanceof Error && err.name === 'AbortError');
+      await this.historyRepo.add({
+        id: historyId,
+        task_type: 'vocab_audit',
+        input_title: inputTitle,
+        input_hash: inputHash,
+        provider: cfg.provider,
+        model: activeModel,
+        prompt_version: PROMPTS.vocabAudit.version,
+        status: cancelled ? 'cancelled' : 'error',
+        generated_count: 0,
+        saved_count: 0,
+        error_message: cancelled ? 'Cancelled' : getErrorMessage(err),
+        created_at: new Date().toISOString(),
+      });
+      throw err;
+    }
   }
 
   async markHistorySaved(historyId: string, savedCount: number): Promise<void> {

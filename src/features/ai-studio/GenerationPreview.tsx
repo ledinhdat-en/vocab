@@ -15,6 +15,7 @@ function toPreviewVocabStub(c: AICandidateItem): VocabularyItem {
     term: c.term,
     normalized_term: c.term.toLowerCase(),
     item_type: c.item_type,
+    expression_type: c.expression_type,
     pos: c.pos,
     ipa: c.ipa,
     meanings_vi: c.meanings_vi,
@@ -216,7 +217,11 @@ export function GenerationPreview({
                         {c.ipa ? (
                           <span className="font-mono text-xs text-text-secondary">{c.ipa}</span>
                         ) : null}
-                        {c.pos ? <Badge tone="neutral">{c.pos}</Badge> : null}
+                        <Badge tone="neutral">{t.vocabulary.expressionTypes[c.expression_type]}</Badge>
+                        {c.pos &&
+                        c.pos.toLowerCase() !== c.expression_type.replace('_', ' ') ? (
+                          <Badge tone="neutral">{c.pos}</Badge>
+                        ) : null}
                         <Badge tone="primary">{cefr}</Badge>
                         <span className="px-2 py-0.5 rounded bg-surface-secondary text-[11px] text-text-secondary">
                           {t.vocabulary.topicLabels[topic]}
@@ -234,6 +239,11 @@ export function GenerationPreview({
                       </div>
                       {c.definition_en ? (
                         <div className="text-xs text-text-secondary">{c.definition_en}</div>
+                      ) : null}
+                      {c.usage_note ? (
+                        <div className="text-[11px] text-text-secondary bg-surface-secondary/80 border border-border/70 px-2.5 py-1 rounded">
+                          {c.usage_note}
+                        </div>
                       ) : null}
                       {c.collocations.length > 0 ? (
                         <div className="flex flex-wrap gap-1 pt-0.5">

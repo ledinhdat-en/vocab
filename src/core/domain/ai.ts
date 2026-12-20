@@ -1,5 +1,5 @@
 import type { AIProviderType } from './settings';
-import type { VocabularyItemType } from './vocabulary';
+import type { ExpressionType, VocabularyItemType } from './vocabulary';
 
 export type AITaskType =
   | 'quick_enrichment'
@@ -7,6 +7,7 @@ export type AITaskType =
   | 'passage_extraction'
   | 'transcript_extraction'
   | 'youtube_transcribe'
+  | 'vocab_audit'
   | 'explain_word'
   | 'explain_mistake'
   | 'health_check';
@@ -57,10 +58,13 @@ export interface AICandidateItem {
   tempId: string;
   term: string;
   item_type: VocabularyItemType;
+  expression_type: ExpressionType;
   pos: string;
   ipa: string;
   meanings_vi: string[];
   definition_en: string;
+  sense_label?: string;
+  usage_note?: string;
   accepted_answers: string[];
   synonyms: string[];
   antonyms: string[];
@@ -74,6 +78,38 @@ export interface AICandidateItem {
   isDuplicate: boolean;
   duplicateReason?: string;
   duplicateItemId?: string;
+}
+
+export interface AIAuditDiffEntry {
+  id: string;
+  original: {
+    term: string;
+    pos: string;
+    expression_type: ExpressionType;
+    ipa: string;
+    meanings_vi: string[];
+    definition_en: string;
+    synonyms: string[];
+    antonyms: string[];
+    collocations: string[];
+    usage_note: string;
+  };
+  proposed: {
+    term: string;
+    pos: string;
+    expression_type: ExpressionType;
+    ipa: string;
+    meanings_vi: string[];
+    definition_en: string;
+    accepted_answers: string[];
+    synonyms: string[];
+    antonyms: string[];
+    collocations: string[];
+    usage_note: string;
+  };
+  changed: boolean;
+  issuesFixed: string[];
+  selected: boolean;
 }
 
 export interface AIGenerationHistoryEntry {

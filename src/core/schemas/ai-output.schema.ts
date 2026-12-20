@@ -1,13 +1,22 @@
 import { z } from 'zod';
+import { inferExpressionType, type ExpressionType } from '@/core/domain/vocabulary';
+import { inspectVocabularyQuality } from '@/core/services/VocabQualityService';
 import { normalizeAnswer } from '@/core/utils/normalize';
 
-export const AI_SCHEMA_VERSION = '2.1';
+export const AI_SCHEMA_VERSION = '2.2';
 
 const cleanStr = (maxLen: number) =>
   z.preprocess(
     (v) => (v === null || v === undefined ? '' : String(v).trim().slice(0, maxLen)),
     z.string()
   );
+
+const cleanOptionalStr = (maxLen: number) =>
+  z.preprocess((v) => {
+    if (v === null || v === undefined) return undefined;
+    const s = String(v).trim().slice(0, maxLen);
+    return s.length > 0 ? s : undefined;
+  }, z.string().optional());
 
 const cleanStrList = (itemMaxLen: number) =>
   z.preprocess((v) => {
@@ -74,6 +83,25 @@ const cleanExamples = z.preprocess((v) => {
   return out;
 }, z.array(z.object({ en: z.string(), vi: z.string(), blank: z.string().optional() })));
 
+const cleanExpressionType = z.preprocess((v) => {
+  if (typeof v !== 'string') return undefined;
+  const norm = v.trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (norm === 'single_word' || norm === 'word') return 'single_word';
+  if (norm === 'phrasal_verb') return 'phrasal_verb';
+  if (norm === 'idiom' || norm === 'proverb') return 'idiom';
+  if (norm === 'collocation') return 'collocation';
+  if (
+    norm === 'fixed_expression' ||
+    norm === 'fixed_phrase' ||
+    norm === 'adjective_phrase' ||
+    norm === 'prepositional_phrase'
+  ) {
+    return 'fixed_expression';
+  }
+  if (norm === 'academic_phrase' || norm === 'structure') return 'academic_phrase';
+  return undefined;
+}, z.enum(['single_word', 'phrasal_verb', 'idiom', 'collocation', 'fixed_expression', 'academic_phrase']).optional());
+
 export const AIVocabularyItemSchema = z.object({
   id: z.preprocess((v) => (v == null ? undefined : String(v)), z.string().optional()),
   term: z.preprocess(
@@ -82,10 +110,13 @@ export const AIVocabularyItemSchema = z.object({
   ),
   item_type: cleanItemType,
   type: cleanItemType,
+  expression_type: cleanExpressionType,
   pos: cleanStr(60),
   ipa: cleanStr(120),
   meanings_vi: cleanStrList(200),
   definition_en: cleanStr(800),
+  sense_label: cleanOptionalStr(160),
+  usage_note: cleanOptionalStr(600),
   accepted_answers: cleanStrList(160),
   synonyms: cleanStrList(100),
   antonyms: cleanStrList(100),
@@ -94,6 +125,7 @@ export const AIVocabularyItemSchema = z.object({
   tags: cleanStrList(60),
   difficulty: cleanDifficulty,
   original_sentence: cleanStr(800),
+  reasons: cleanStrList(240).optional(),
 });
 
 export const AIBatchResponseSchema = z.object({
@@ -109,6 +141,7 @@ export type AIVocabularyItemOutput = z.infer<typeof AIVocabularyItemSchema>;
 export function runSemanticValidation(item: AIVocabularyItemOutput): string[] {
   const warnings: string[] = [];
   const normTerm = normalizeAnswer(item.term);
+  const isSingleWord = !item.term.trim().includes(' ');
 
   if (!item.meanings_vi.length) {
     warnings.push('Thiếu nghĩa tiếng Việt.');
@@ -132,7 +165,7 @@ export function runSemanticValidation(item: AIVocabularyItemOutput): string[] {
     ) {
       warnings.push('IPA chưa nằm trong dấu /.../ — vui lòng kiểm tra lại.');
     }
-  } else {
+  } else if (isSingleWord) {
     warnings.push('Thiếu IPA (chưa được xác minh).');
   }
 
@@ -154,6 +187,20 @@ export function runSemanticValidation(item: AIVocabularyItemOutput): string[] {
     if (tooShort) {
       warnings.push(`accepted_answers chứa giá trị quá ngắn ("${tooShort}").`);
     }
+  }
+
+  const qualityIssues = inspectVocabularyQuality({
+    term: item.term,
+    pos: item.pos,
+    ipa: item.ipa,
+    expression_type: item.expression_type,
+    meanings_vi: item.meanings_vi,
+    collocations: item.collocations,
+    antonyms: item.antonyms,
+  });
+  for (const issue of qualityIssues) {
+    if (issue.code === 'missing_ipa' || issue.code === 'missing_meaning') continue;
+    warnings.push(issue.messageVi);
   }
 
   return warnings;
@@ -305,12 +352,23 @@ export function parseAndValidateAIJson(rawText: string): {
     const res = AIVocabularyItemSchema.safeParse(normalizedEntry);
     if (res.success) {
       const val = res.data;
+      const rawObj =
+        rawEntry && typeof rawEntry === 'object' ? (rawEntry as Record<string, unknown>) : {};
+      const resolvedItemType =
+        val.item_type ?? val.type ?? (val.term.includes(' ') ? 'phrase' : 'word');
+      const resolvedExprType: ExpressionType = inferExpressionType({
+        term: val.term,
+        pos: val.pos,
+        item_type: resolvedItemType,
+        explicit: val.expression_type ?? rawObj.expression_type ?? rawObj.item_type ?? rawObj.type,
+      });
       const uniqueMeanings = Array.from(
         new Set(val.meanings_vi.map((m) => m.trim()).filter(Boolean))
       );
       items.push({
         ...val,
-        item_type: val.item_type ?? val.type ?? (val.term.includes(' ') ? 'phrase' : 'word'),
+        item_type: resolvedItemType,
+        expression_type: resolvedExprType,
         meanings_vi: uniqueMeanings,
         accepted_answers: val.accepted_answers.length ? val.accepted_answers : [val.term],
       });

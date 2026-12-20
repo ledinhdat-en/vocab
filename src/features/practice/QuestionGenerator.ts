@@ -108,7 +108,32 @@ export const QuestionGenerator = {
   },
 
   makeContext(item: VocabularyItem): PracticeQuestion {
-    const ex = item.examples[0] || (item.original_sentence ? { en: item.original_sentence, vi: item.meanings_vi.join(', '), blank: item.term } : undefined);
+    const candidates = [item.term, ...(item.accepted_answers || [])]
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .sort((a, b) => b.length - a.length);
+
+    if (item.original_sentence && item.original_sentence.trim()) {
+      const orig = item.original_sentence.trim();
+      const matchedSurface = candidates.find((cand) => {
+        const re = new RegExp(cand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+        return re.test(orig);
+      });
+      if (matchedSurface) {
+        const regex = new RegExp(matchedSurface.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+        return {
+          mode: 'context',
+          item,
+          promptTitle: orig.replace(regex, '________'),
+          promptSub: item.source_title
+            ? `${item.meanings_vi.join(', ')} · (${item.source_title})`
+            : item.meanings_vi.join(', '),
+          accepted: Array.from(new Set([matchedSurface, item.term, ...(item.accepted_answers || [])])),
+        };
+      }
+    }
+
+    const ex = item.examples[0];
     if (!ex) {
       return this.makeActiveRecall(item);
     }
@@ -119,7 +144,7 @@ export const QuestionGenerator = {
       item,
       promptTitle: ex.en.replace(regex, '________'),
       promptSub: ex.vi || item.meanings_vi.join(', '),
-      accepted: [target, item.term, ...(item.accepted_answers || [])],
+      accepted: Array.from(new Set([target, item.term, ...(item.accepted_answers || [])])),
     };
   },
 

@@ -31,9 +31,10 @@ import { formatDateTime } from '@/core/utils/date';
 import { getErrorMessage } from '@/core/utils/errors';
 import { GenerationPreview } from './GenerationPreview';
 import { SystemPromptEditor } from './SystemPromptEditor';
+import { AuditWorkspace } from './AuditWorkspace';
 import { useI18n } from '@/core/i18n/useI18n';
 
-type StudioTab = 'words' | 'extract' | 'history';
+type StudioTab = 'words' | 'extract' | 'audit' | 'history';
 type ExtractSourceMode = 'passage' | 'transcript';
 
 const SAMPLE_IELTS_PASSAGE = {
@@ -51,6 +52,7 @@ function resolveInitialRoute(params: URLSearchParams): {
 } {
   const raw = params.get('tab');
   if (raw === 'history') return { tab: 'history', extractMode: 'passage' };
+  if (raw === 'audit') return { tab: 'audit', extractMode: 'passage' };
   if (raw === 'passage') return { tab: 'extract', extractMode: 'passage' };
   if (raw === 'transcript') return { tab: 'extract', extractMode: 'transcript' };
   if (raw === 'extract') return { tab: 'extract', extractMode: 'passage' };
@@ -303,8 +305,12 @@ export function AIStudioPage() {
           term: c.term,
           meaningsVi: c.meanings_vi,
           pos: c.pos,
+          expressionType: c.expression_type,
           ipa: c.ipa,
           definitionEn: c.definition_en,
+          senseLabel: c.sense_label,
+          usageNote: c.usage_note,
+          acceptedAnswers: c.accepted_answers,
           collocations: c.collocations,
           synonyms: c.synonyms,
           antonyms: c.antonyms,
@@ -316,13 +322,18 @@ export function AIStudioPage() {
           sourceUrl: previewState.sourceUrl,
           sourceType: previewState.sourceType,
           aiGenerated: true,
+          verificationStatus: 'unverified',
+          verifiedFields: [],
           aiMeta: {
             generated_by: 'ai',
             provider: aiProvider,
             model: modelUsed,
-            prompt_version: '2.1.0',
+            prompt_version: '2.3.0',
             generated_at: new Date().toISOString(),
             review_status: 'unreviewed',
+            verification_status: 'unverified',
+            verified_fields: [],
+            confidence: null,
           },
           forceNewId: false,
         });
@@ -336,6 +347,10 @@ export function AIStudioPage() {
             original_sentence: fresh.original_sentence || existing.original_sentence || null,
             source_title: fresh.source_title || existing.source_title || null,
             source_url: fresh.source_url || existing.source_url || null,
+            source_type:
+              fresh.source_type && fresh.source_type !== 'manual'
+                ? fresh.source_type
+                : existing.source_type || fresh.source_type,
             ai_explanation: existing.ai_explanation ?? null,
             created_at: existing.created_at,
           };
@@ -567,6 +582,7 @@ export function AIStudioPage() {
   const tabs: { id: StudioTab; label: string }[] = [
     { id: 'words', label: t.aiStudio.tabs.words },
     { id: 'extract', label: t.aiStudio.tabs.extract },
+    { id: 'audit', label: t.aiStudio.tabs.audit },
     { id: 'history', label: `${t.aiStudio.tabs.history} (${aiHistory.length})` },
   ];
 
@@ -996,7 +1012,20 @@ export function AIStudioPage() {
         </div>
       ) : null}
 
-      {/* ==================== 3. LOCALIZED HISTORY ==================== */}
+      {/* ==================== 3. VOCABULARY QUALITY AUDIT ==================== */}
+      {tab === 'audit' ? (
+        <AuditWorkspace
+          isBusy={isBusy}
+          running={running}
+          stageText={stageText}
+          beginAbortableRun={beginAbortableRun}
+          onCancelRun={handleCancelRun}
+          setRunning={setRunning}
+          setStageText={setStageText}
+        />
+      ) : null}
+
+      {/* ==================== 4. LOCALIZED HISTORY ==================== */}
       {tab === 'history' ? (
         <div className="space-y-4">
           <div>

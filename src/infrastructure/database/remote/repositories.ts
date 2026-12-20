@@ -1,5 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { VocabularyItem } from '@/core/domain/vocabulary';
+import {
+  deriveVerificationStatus,
+  inferExpressionType,
+  type SourceType,
+  type VerifiableField,
+  type VerificationStatus,
+  type VocabularyItem,
+} from '@/core/domain/vocabulary';
 import type { CommunityPack, CommunityPackItemSnapshot, VocabularySet, VocabularySetItem } from '@/core/domain/collection';
 import type { PracticeLog, PracticeSession, UserProgress } from '@/core/domain/progress';
 import { normalizeRawVocabularyItem } from '@/core/schemas/vocabulary.schema';
@@ -8,10 +15,70 @@ import { uid } from '@/core/utils/id';
 
 export type DetectedSchemaMode = 'v2' | 'legacy' | 'missing';
 
+const ALLOWED_SOURCE_TYPES = new Set<SourceType>([
+  'passage',
+  'video',
+  'book',
+  'article',
+  'transcript',
+  'manual',
+  'community',
+  'starter',
+]);
+
+function hasRichSourceOrLexicalMeta(item: VocabularyItem): boolean {
+  return Boolean(
+    (item.original_sentence && item.original_sentence.trim()) ||
+      (item.paragraph_context && item.paragraph_context.trim()) ||
+      (item.source_title && item.source_title.trim()) ||
+      (item.source_url && item.source_url.trim()) ||
+      (item.source_type && item.source_type !== 'manual') ||
+      (item.sense_label && item.sense_label.trim()) ||
+      (item.usage_note && item.usage_note.trim()) ||
+      (item.ai_explanation && item.ai_explanation.trim()) ||
+      item.expression_type ||
+      (item.verification_status && item.verification_status !== 'unverified')
+  );
+}
+
+function toV2SourcePayload(item: VocabularyItem, ownerId: string, sourceId: string): Record<string, unknown> {
+  const rawType = item.source_type;
+  const source_type: SourceType =
+    rawType && ALLOWED_SOURCE_TYPES.has(rawType) ? rawType : 'manual';
+  const title =
+    String(item.source_title || item.source_type || item.term || 'LexiFlow')
+      .trim()
+      .slice(0, 200) || 'LexiFlow';
+
+  return {
+    id: sourceId,
+    user_id: ownerId,
+    source_type,
+    title,
+    source_url: item.source_url || null,
+    captured_at: item.created_at || new Date().toISOString(),
+    metadata: {
+      original_sentence: item.original_sentence || null,
+      paragraph_context: item.paragraph_context || null,
+      expression_type: item.expression_type || null,
+      sense_label: item.sense_label || null,
+      usage_note: item.usage_note || null,
+      verification_status: item.verification_status || null,
+      verified_fields: item.verified_fields || [],
+      ai_meta: item.ai_meta || null,
+      ai_explanation: item.ai_explanation || null,
+    },
+  };
+}
+
 /**
  * Explicitly maps only allowed fields to prevent mass assignment (OWASP API3).
  */
-export function toV2RemoteItemPayload(item: VocabularyItem, ownerId: string): Record<string, unknown> {
+export function toV2RemoteItemPayload(
+  item: VocabularyItem,
+  ownerId: string,
+  resolvedSourceId?: string | null
+): Record<string, unknown> {
   return {
     id: item.id,
     owner_id: ownerId,
@@ -29,7 +96,7 @@ export function toV2RemoteItemPayload(item: VocabularyItem, ownerId: string): Re
     examples: item.examples,
     tags: item.tags,
     difficulty: item.difficulty,
-    source_id: item.source_id || null,
+    source_id: resolvedSourceId !== undefined ? resolvedSourceId : item.source_id || null,
     ai_generated: Boolean(item.ai_generated),
     revision: item.revision || 1,
     created_at: item.created_at,
@@ -126,7 +193,42 @@ export class RemoteVocabularyRepository {
     const uniqueItems = Array.from(dedupedById.values());
 
     if (schemaMode === 'v2') {
-      const rows = uniqueItems.map((i) => toV2RemoteItemPayload(i, userId));
+      const resolvedSourceIds = new Map<string, string | null>();
+      const sourceRows: Record<string, unknown>[] = [];
+      for (const item of uniqueItems) {
+        if (hasRichSourceOrLexicalMeta(item) || item.source_id) {
+          const sid = item.source_id || `src_${item.id}`;
+          resolvedSourceIds.set(item.id, sid);
+          sourceRows.push(toV2SourcePayload(item, userId, sid));
+        } else {
+          resolvedSourceIds.set(item.id, null);
+        }
+      }
+
+      let sourcesSynced = true;
+      if (sourceRows.length > 0) {
+        try {
+          for (let i = 0; i < sourceRows.length; i += 100) {
+            const { error: srcErr } = await this.client
+              .from('vocabulary_sources')
+              .upsert(sourceRows.slice(i, i + 100), { onConflict: 'id' });
+            if (srcErr) {
+              sourcesSynced = false;
+              break;
+            }
+          }
+        } catch {
+          sourcesSynced = false;
+        }
+      }
+
+      const rows = uniqueItems.map((i) =>
+        toV2RemoteItemPayload(
+          i,
+          userId,
+          sourcesSynced ? resolvedSourceIds.get(i.id) ?? null : i.source_id || null
+        )
+      );
       for (let i = 0; i < rows.length; i += 100) {
         const { error } = await this.client
           .from('vocabulary_items')
@@ -351,14 +453,84 @@ export class RemoteVocabularyRepository {
     const links: VocabularySetItem[] = [];
 
     if (schemaMode === 'v2') {
-      const { data: remoteItems, error: itemErr } = await this.client
-        .from('vocabulary_items')
-        .select('*')
-        .eq('owner_id', userId);
+      const [{ data: remoteItems, error: itemErr }, sourcesRes] = await Promise.all([
+        this.client.from('vocabulary_items').select('*').eq('owner_id', userId),
+        (async () => {
+          try {
+            return await this.client.from('vocabulary_sources').select('*').eq('user_id', userId);
+          } catch {
+            return { data: null, error: null };
+          }
+        })(),
+      ]);
       if (itemErr) throw itemErr;
+
+      const sourceById = new Map<string, Record<string, unknown>>();
+      if (!sourcesRes.error && Array.isArray(sourcesRes.data)) {
+        for (const s of sourcesRes.data as Record<string, unknown>[]) {
+          if (typeof s.id === 'string') sourceById.set(s.id, s);
+        }
+      }
+
       for (const row of (remoteItems || []) as Record<string, unknown>[]) {
-        const norm = normalizeRawVocabularyItem(row, { preserveId: true });
-        if (norm) items.push(norm);
+        const norm = normalizeRawVocabularyItem(row, {
+          preserveId: true,
+          isRemoteRowWithoutSourceCols: true,
+        });
+        if (!norm) continue;
+
+        const src = norm.source_id ? sourceById.get(norm.source_id) : undefined;
+        if (src) {
+          const meta =
+            src.metadata && typeof src.metadata === 'object'
+              ? (src.metadata as Record<string, unknown>)
+              : {};
+          const rawSrcType = typeof src.source_type === 'string' ? (src.source_type as SourceType) : undefined;
+          if (rawSrcType && ALLOWED_SOURCE_TYPES.has(rawSrcType)) {
+            norm.source_type = rawSrcType;
+          }
+          if (typeof src.title === 'string' && src.title.trim()) {
+            norm.source_title = src.title.trim();
+          }
+          if (typeof src.source_url === 'string' && src.source_url.trim()) {
+            norm.source_url = src.source_url.trim();
+          }
+          if (typeof meta.original_sentence === 'string' && meta.original_sentence.trim()) {
+            norm.original_sentence = meta.original_sentence.trim();
+          }
+          if (typeof meta.paragraph_context === 'string' && meta.paragraph_context.trim()) {
+            norm.paragraph_context = meta.paragraph_context.trim();
+          }
+          if (typeof meta.sense_label === 'string' && meta.sense_label.trim()) {
+            norm.sense_label = meta.sense_label.trim();
+          }
+          if (typeof meta.usage_note === 'string' && meta.usage_note.trim()) {
+            norm.usage_note = meta.usage_note.trim();
+          }
+          if (typeof meta.ai_explanation === 'string' && meta.ai_explanation.trim()) {
+            norm.ai_explanation = meta.ai_explanation.trim();
+          }
+          if (meta.ai_meta && typeof meta.ai_meta === 'object') {
+            norm.ai_meta = meta.ai_meta as VocabularyItem['ai_meta'];
+          }
+          norm.expression_type = inferExpressionType({
+            term: norm.term,
+            pos: norm.pos,
+            item_type: norm.item_type,
+            explicit: meta.expression_type ?? norm.expression_type,
+          });
+          norm.verification_status = deriveVerificationStatus({
+            ai_generated: norm.ai_generated,
+            verification_status: meta.verification_status as VerificationStatus | undefined,
+            ai_meta: norm.ai_meta,
+          });
+          if (Array.isArray(meta.verified_fields)) {
+            norm.verified_fields = meta.verified_fields.filter(
+              (f): f is VerifiableField => typeof f === 'string'
+            );
+          }
+        }
+        items.push(norm);
       }
       if (sets.length) {
         const { data: remoteLinks } = await this.client

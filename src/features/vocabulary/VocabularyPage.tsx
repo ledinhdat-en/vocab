@@ -22,6 +22,11 @@ import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { useAppStore } from '@/stores/app.store';
 import { useUIStore } from '@/stores/ui.store';
 import { AudioEngine } from '@/features/practice/AudioEngine';
+import {
+  EXPRESSION_TYPES,
+  inferExpressionType,
+  type ExpressionType,
+} from '@/core/domain/vocabulary';
 import { normalizeVietnamese } from '@/core/utils/normalize';
 import { getItemIdsForSet } from '@/core/services/VocabularyService';
 import {
@@ -170,6 +175,10 @@ export function VocabularyPage() {
     if (collectionFilter.startsWith('topic:')) {
       const topic = collectionFilter.slice(6) as TopicId;
       return t.vocabulary.topicLabels[topic];
+    }
+    if (collectionFilter.startsWith('expr:')) {
+      const expr = collectionFilter.slice(5) as ExpressionType;
+      return t.vocabulary.expressionTypes[expr] || expr;
     }
     if (collectionFilter === 'type:phrases') return t.vocabulary.phrasesLabel;
     return sets.find((s) => s.id === collectionFilter)?.title || null;
@@ -342,6 +351,11 @@ export function VocabularyPage() {
                     ))}
                   </optgroup>
                   <optgroup label={t.vocabulary.filterGroupTypes}>
+                    {EXPRESSION_TYPES.map((expr) => (
+                      <option key={expr} value={`expr:${expr}`}>
+                        {t.vocabulary.expressionTypes[expr]}
+                      </option>
+                    ))}
                     <option value="type:phrases">{t.vocabulary.phrasesLabel}</option>
                   </optgroup>
                   {sets.length > 0 ? (
@@ -426,6 +440,11 @@ export function VocabularyPage() {
                     ))}
                   </optgroup>
                   <optgroup label={t.vocabulary.filterGroupTypes}>
+                    {EXPRESSION_TYPES.map((expr) => (
+                      <option key={expr} value={`expr:${expr}`}>
+                        {t.vocabulary.expressionTypes[expr]}
+                      </option>
+                    ))}
                     <option value="type:phrases">{t.vocabulary.phrasesLabel}</option>
                   </optgroup>
                   {sets.length > 0 ? (
@@ -503,7 +522,18 @@ export function VocabularyPage() {
                             {item.meanings_vi.join(', ')}
                           </td>
                           <td className="py-3 px-3 text-xs text-text-secondary whitespace-nowrap">
-                            {item.pos || '—'}
+                            {(() => {
+                              const expr =
+                                item.expression_type ??
+                                inferExpressionType({
+                                  term: item.term,
+                                  pos: item.pos,
+                                  item_type: item.item_type,
+                                });
+                              return expr !== 'single_word'
+                                ? t.vocabulary.expressionTypes[expr]
+                                : item.pos || '—';
+                            })()}
                           </td>
                           <td className="py-3 px-3 whitespace-nowrap">
                             <Badge tone={st === 'known' ? 'success' : st === 'learning' ? 'primary' : 'neutral'}>

@@ -1,4 +1,4 @@
-import type { VocabularyItem } from '@/core/domain/vocabulary';
+import { inferExpressionType, type VocabularyItem } from '@/core/domain/vocabulary';
 import type { UserProgress, PracticeLog, PracticeSession } from '@/core/domain/progress';
 import type { VocabularySet, VocabularySetItem } from '@/core/domain/collection';
 import type { SyncStateSnapshot } from '@/core/domain/sync';
@@ -33,15 +33,89 @@ export function mergeProgressRecords(local: UserProgress | undefined, remote: Us
 }
 
 /**
- * Resolves conflict between local and remote VocabularyItem using revision + updated_at + soft delete tombstone.
+ * Resolves conflict between local and remote VocabularyItem using revision + updated_at + soft delete tombstone,
+ * while never allowing a stripped remote row (without inline source/context columns) to overwrite local context,
+ * source_type, expression_type, usage_note, or verification metadata.
  */
 export function mergeVocabularyItems(local: VocabularyItem | undefined, remote: VocabularyItem): VocabularyItem {
   if (!local) return remote;
   const localTs = new Date(local.updated_at || 0).getTime();
   const remoteTs = new Date(remote.updated_at || 0).getTime();
-  if (remote.revision > local.revision) return remote;
-  if (local.revision > remote.revision) return local;
-  return remoteTs >= localTs ? remote : local;
+
+  let winner: VocabularyItem = local;
+  let fallback: VocabularyItem = remote;
+  if (remote.revision > local.revision) {
+    winner = remote;
+    fallback = local;
+  } else if (local.revision > remote.revision) {
+    winner = local;
+    fallback = remote;
+  } else if (remoteTs > localTs) {
+    winner = remote;
+    fallback = local;
+  }
+
+  const pickNonManualSourceType = (
+    primary?: VocabularyItem['source_type'],
+    secondary?: VocabularyItem['source_type']
+  ): VocabularyItem['source_type'] => {
+    if (primary && primary !== 'manual') return primary;
+    if (secondary && secondary !== 'manual') return secondary;
+    return primary || secondary || 'manual';
+  };
+
+  const verificationRank = (s?: VocabularyItem['verification_status']): number => {
+    if (s === 'human_verified') return 2;
+    if (s === 'ai_audited') return 1;
+    return 0;
+  };
+
+  const useWinnerVerification =
+    winner === local ||
+    Boolean(winner.source_id) ||
+    verificationRank(winner.verification_status) >= verificationRank(fallback.verification_status);
+
+  const verification_status = useWinnerVerification
+    ? winner.verification_status || fallback.verification_status || 'unverified'
+    : fallback.verification_status || winner.verification_status || 'unverified';
+
+  const verified_fields = useWinnerVerification
+    ? winner.verified_fields?.length
+      ? winner.verified_fields
+      : fallback.verified_fields || []
+    : fallback.verified_fields?.length
+      ? fallback.verified_fields
+      : winner.verified_fields || [];
+
+  const explicitExpr =
+    winner === local || Boolean(winner.source_id)
+      ? winner.expression_type || fallback.expression_type
+      : fallback.expression_type || winner.expression_type;
+
+  const expression_type = inferExpressionType({
+    term: winner.term,
+    pos: winner.pos,
+    item_type: winner.item_type,
+    explicit: explicitExpr,
+  });
+
+  return {
+    ...winner,
+    expression_type,
+    sense_label: winner.sense_label || fallback.sense_label || null,
+    usage_note: winner.usage_note || fallback.usage_note || null,
+    source_id: winner.source_id || fallback.source_id || null,
+    original_sentence: winner.original_sentence || fallback.original_sentence || null,
+    paragraph_context: winner.paragraph_context || fallback.paragraph_context || null,
+    source_title: winner.source_title || fallback.source_title || null,
+    source_url: winner.source_url || fallback.source_url || null,
+    source_type: pickNonManualSourceType(winner.source_type, fallback.source_type),
+    ai_meta: winner.ai_meta || fallback.ai_meta,
+    verification_status,
+    verified_fields,
+    confidence: null,
+    ai_explanation: winner.ai_explanation || fallback.ai_explanation || null,
+  };
 }
 
 export class SyncService {

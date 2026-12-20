@@ -41,6 +41,43 @@ describe('SyncService conflict resolution', () => {
     expect(mergeVocabularyItems(local, remote).deleted_at).toBe('2026-12-19T12:00:00Z');
   });
 
+  it('never wipes local original_sentence, non-manual source_type, or verification status when merging a stripped remote row', () => {
+    const ts = '2026-12-20T10:00:00Z';
+    const local = {
+      ...STARTER_ITEMS[0]!,
+      revision: 1,
+      updated_at: ts,
+      source_type: 'passage' as const,
+      source_title: 'IELTS Reading Test 3',
+      original_sentence: 'Policymakers sought to mitigate the severe fallout of inflation.',
+      expression_type: 'single_word' as const,
+      usage_note: 'Dùng với rủi ro hoặc hậu quả tiêu cực.',
+      verification_status: 'human_verified' as const,
+      verified_fields: ['pos' as const, 'meanings_vi' as const],
+    };
+    const strippedRemote = {
+      ...STARTER_ITEMS[0]!,
+      revision: 1,
+      updated_at: ts,
+      source_id: null,
+      source_type: 'manual' as const,
+      source_title: null,
+      original_sentence: null,
+      verification_status: 'unverified' as const,
+      verified_fields: [],
+    };
+
+    const merged = mergeVocabularyItems(local, strippedRemote);
+    expect(merged.original_sentence).toBe(
+      'Policymakers sought to mitigate the severe fallout of inflation.'
+    );
+    expect(merged.source_type).toBe('passage');
+    expect(merged.source_title).toBe('IELTS Reading Test 3');
+    expect(merged.usage_note).toBe('Dùng với rủi ro hoặc hậu quả tiêu cực.');
+    expect(merged.verification_status).toBe('human_verified');
+    expect(merged.confidence).toBeNull();
+  });
+
   it('maps PracticeSession strictly to allowed v2 remote columns', () => {
     const payload = toV2RemoteSessionPayload(
       {
@@ -91,6 +128,9 @@ describe('ExportService', () => {
     expect(parsed.format).toBe('json_backup');
     expect(parsed.items).toHaveLength(2);
     expect(parsed.sets).toHaveLength(1);
+    expect(parsed.items[0]!.confidence).toBeNull();
+    expect(parsed.items[0]!.expression_type).toBeDefined();
+    expect(parsed.items[0]!.verification_status).toBeDefined();
   });
 
   it('exports and re-imports CSV with quoted commas safely', () => {

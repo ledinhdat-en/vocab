@@ -1,6 +1,6 @@
 import type { VocabularySet } from '@/core/domain/collection';
 import type { UserProgress } from '@/core/domain/progress';
-import type { VocabularyItem } from '@/core/domain/vocabulary';
+import { inferExpressionType, type VocabularyItem } from '@/core/domain/vocabulary';
 
 export type CefrLevel = 'B1' | 'B2' | 'C1' | 'C2';
 
@@ -359,10 +359,15 @@ export function isPhraseOrIdiom(item: VocabularyItem): boolean {
 }
 
 /**
- * Checks if a filter identifier is a smart virtual filter (cefr:, topic:, type:).
+ * Checks if a filter identifier is a smart virtual filter (cefr:, topic:, type:, expr:).
  */
 export function isSmartFilter(filter: string): boolean {
-  return filter.startsWith('cefr:') || filter.startsWith('topic:') || filter === 'type:phrases';
+  return (
+    filter.startsWith('cefr:') ||
+    filter.startsWith('topic:') ||
+    filter.startsWith('expr:') ||
+    filter === 'type:phrases'
+  );
 }
 
 export function matchesSmartFilter(item: VocabularyItem, filter: string): boolean {
@@ -371,6 +376,16 @@ export function matchesSmartFilter(item: VocabularyItem, filter: string): boolea
   }
   if (filter.startsWith('topic:')) {
     return inferPrimaryTopic(item) === filter.slice(6);
+  }
+  if (filter.startsWith('expr:')) {
+    const expr =
+      item.expression_type ??
+      inferExpressionType({
+        term: item.term,
+        pos: item.pos,
+        item_type: item.item_type,
+      });
+    return expr === filter.slice(5);
   }
   if (filter === 'type:phrases') {
     return isPhraseOrIdiom(item);

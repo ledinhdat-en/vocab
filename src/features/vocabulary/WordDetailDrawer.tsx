@@ -10,6 +10,11 @@ import { useAppStore } from '@/stores/app.store';
 import { useUIStore } from '@/stores/ui.store';
 import { AudioEngine } from '@/features/practice/AudioEngine';
 import { MODES_META } from '@/core/domain/practice';
+import {
+  deriveVerificationStatus,
+  inferExpressionType,
+  type VerifiableField,
+} from '@/core/domain/vocabulary';
 import { getSetIdsForItem } from '@/core/services/VocabularyService';
 import { formatDateTime, formatRelativeDate } from '@/core/utils/date';
 import { isValidHttpUrl } from '@/core/utils/normalize';
@@ -54,6 +59,7 @@ export function WordDetailDrawer() {
   const [exampleVi, setExampleVi] = useState('');
   const [difficulty, setDifficulty] = useState(3);
   const [originalSentence, setOriginalSentence] = useState('');
+  const [usageNote, setUsageNote] = useState('');
 
   useEffect(() => {
     setEditing(false);
@@ -71,6 +77,7 @@ export function WordDetailDrawer() {
       setExampleVi(item.examples[0]?.vi || '');
       setDifficulty(item.difficulty);
       setOriginalSentence(item.original_sentence || '');
+      setUsageNote(item.usage_note || '');
     }
   }, [itemId, item]);
 
@@ -95,6 +102,22 @@ export function WordDetailDrawer() {
     }
   }
 
+  const allVerifiedFields: VerifiableField[] = [
+    'pos',
+    'ipa',
+    'meanings_vi',
+    'definition_en',
+    'collocations',
+    'synonyms',
+    'antonyms',
+    'examples',
+  ];
+
+  const exprType =
+    item.expression_type ??
+    inferExpressionType({ term: item.term, pos: item.pos, item_type: item.item_type });
+  const verificationStatus = deriveVerificationStatus(item);
+
   const handleSaveEdit = async () => {
     if (!term.trim()) {
       pushToast('Từ tiếng Anh không được để trống.', 'warning');
@@ -104,27 +127,42 @@ export function WordDetailDrawer() {
     const updatedExamples = exampleEn.trim()
       ? [{ en: exampleEn.trim(), vi: exampleVi.trim(), blank: term.trim() }, ...item.examples.slice(1)]
       : item.examples;
+    const cleanTerm = term.trim();
+    const cleanPos = pos.trim();
 
     await saveItem({
       ...item,
-      term: term.trim(),
+      term: cleanTerm,
+      item_type: cleanTerm.includes(' ') ? 'phrase' : 'word',
+      expression_type: inferExpressionType({
+        term: cleanTerm,
+        pos: cleanPos,
+        item_type: cleanTerm.includes(' ') ? 'phrase' : 'word',
+      }),
       ipa: ipa.trim(),
-      pos: pos.trim(),
+      pos: cleanPos,
       meanings_vi: splitCsv(meanings).length ? splitCsv(meanings) : ['(chưa có nghĩa)'],
       definition_en: definitionEn.trim(),
+      usage_note: usageNote.trim() || null,
       collocations: splitCsv(collocations),
       synonyms: splitCsv(synonyms),
       antonyms: splitCsv(antonyms),
       examples: updatedExamples,
       difficulty,
       original_sentence: originalSentence.trim() || null,
+      verification_status: 'human_verified',
+      verified_fields: allVerifiedFields,
+      confidence: null,
       ai_meta: {
         generated_by: item.ai_meta?.generated_by || (item.ai_generated ? 'ai' : 'manual'),
         provider: item.ai_meta?.provider,
         model: item.ai_meta?.model,
         prompt_version: item.ai_meta?.prompt_version,
         generated_at: item.ai_meta?.generated_at,
-        review_status: 'edited',
+        review_status: 'verified',
+        verification_status: 'human_verified',
+        verified_fields: allVerifiedFields,
+        confidence: null,
       },
     });
     setEditing(false);
@@ -150,6 +188,9 @@ export function WordDetailDrawer() {
   const handleMarkVerified = async () => {
     await saveItem({
       ...item,
+      verification_status: 'human_verified',
+      verified_fields: allVerifiedFields,
+      confidence: null,
       ai_meta: {
         generated_by: item.ai_meta?.generated_by || (item.ai_generated ? 'ai' : 'manual'),
         provider: item.ai_meta?.provider,
@@ -157,9 +198,12 @@ export function WordDetailDrawer() {
         prompt_version: item.ai_meta?.prompt_version,
         generated_at: item.ai_meta?.generated_at,
         review_status: 'verified',
+        verification_status: 'human_verified',
+        verified_fields: allVerifiedFields,
+        confidence: null,
       },
     });
-    pushToast('Đã đánh dấu đã kiểm tra (Verified).', 'success');
+    pushToast(t.vocabulary.detailVerified, 'success');
   };
 
   return (
@@ -170,7 +214,7 @@ export function WordDetailDrawer() {
           if (!v) close();
         }}
         title={item.term}
-        subtitle={[item.ipa, item.pos, item.item_type].filter(Boolean).join(' · ')}
+        subtitle={[item.ipa, item.pos, t.vocabulary.expressionTypes[exprType]].filter(Boolean).join(' · ')}
         headerActions={
           <>
             <Button
@@ -250,7 +294,11 @@ export function WordDetailDrawer() {
                 <Input value={exampleVi} onChange={(e) => setExampleVi(e.target.value)} />
               </label>
               <label className="block space-y-1">
-                <span className="text-xs text-text-secondary">Câu ngữ cảnh gốc</span>
+                <span className="text-xs text-text-secondary">{t.vocabulary.detailUsageNote}</span>
+                <Textarea rows={2} value={usageNote} onChange={(e) => setUsageNote(e.target.value)} />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs text-text-secondary">{t.vocabulary.detailOriginalCtx}</span>
                 <Textarea rows={2} value={originalSentence} onChange={(e) => setOriginalSentence(e.target.value)} />
               </label>
               <div className="flex justify-end gap-2 pt-2">
@@ -273,18 +321,32 @@ export function WordDetailDrawer() {
                 {item.definition_en ? (
                   <p className="text-sm text-text-secondary leading-relaxed">{item.definition_en}</p>
                 ) : null}
+                {item.usage_note ? (
+                  <div className="p-2.5 rounded-[9px] bg-surface-secondary border border-border text-xs text-text-primary leading-relaxed">
+                    <span className="font-semibold text-text-secondary mr-1.5">
+                      {t.vocabulary.detailUsageNote}:
+                    </span>
+                    {item.usage_note}
+                  </div>
+                ) : null}
                 <div className="flex flex-wrap gap-1.5 pt-1">
                   <Badge tone={progress?.status === 'known' ? 'success' : progress?.status === 'learning' ? 'primary' : 'neutral'}>
                     {t.common.status[progress?.status || 'new']}
                   </Badge>
+                  <Badge tone="neutral">{t.vocabulary.expressionTypes[exprType]}</Badge>
+                  {item.sense_label ? <Badge tone="neutral">{item.sense_label}</Badge> : null}
                   <Badge tone="neutral">{item.difficulty}/5</Badge>
-                  {item.ai_meta?.review_status === 'verified' ? (
+                  {verificationStatus === 'human_verified' ? (
                     <Badge tone="success">
-                      <CheckCircle2 className="w-3 h-3" /> {t.vocabulary.detailVerified}
+                      <CheckCircle2 className="w-3 h-3" /> {t.vocabulary.verificationStatuses.human_verified}
                     </Badge>
-                  ) : item.ai_generated ? (
-                    <Badge tone="warning">AI · {item.ai_meta?.review_status || 'unreviewed'}</Badge>
-                  ) : null}
+                  ) : verificationStatus === 'ai_audited' ? (
+                    <Badge tone="primary">
+                      <CheckCircle2 className="w-3 h-3" /> {t.vocabulary.verificationStatuses.ai_audited}
+                    </Badge>
+                  ) : (
+                    <Badge tone="warning">{t.vocabulary.verificationStatuses.unverified}</Badge>
+                  )}
                 </div>
               </section>
 
@@ -440,7 +502,7 @@ export function WordDetailDrawer() {
                 ) : null}
                 <div>{t.vocabulary.detailAddedAt}: <span className="font-mono">{formatDateTime(item.created_at)}</span></div>
                 <div>{t.vocabulary.detailCreatedBy}: <span>{item.ai_generated ? `AI (${item.ai_meta?.model || 'AI'})` : t.vocabulary.detailSourceLabel}</span></div>
-                {item.ai_meta?.review_status !== 'verified' ? (
+                {verificationStatus !== 'human_verified' ? (
                   <div className="pt-2">
                     <Button size="sm" variant="outline" onClick={() => void handleMarkVerified()}>
                       <CheckCircle2 className="w-3.5 h-3.5 text-success" />
