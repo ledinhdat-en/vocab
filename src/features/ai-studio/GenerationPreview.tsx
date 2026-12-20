@@ -5,7 +5,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Input, Select, Textarea } from '@/components/ui/Input';
 import type { AICandidateItem } from '@/core/domain/ai';
 import type { VocabularyItem } from '@/core/domain/vocabulary';
-import { inferCefrLevel, inferPrimaryTopic } from '@/core/services/SmartCategoryService';
+import { inferCefrLevel, inferPrimaryTopic, isPhraseOrIdiom } from '@/core/services/SmartCategoryService';
 import { useAppStore } from '@/stores/app.store';
 import { useI18n } from '@/core/i18n/useI18n';
 
@@ -64,6 +64,7 @@ export function GenerationPreview({
 
   const selectedCount = candidates.filter((c) => c.selected).length;
   const allSelected = candidates.length > 0 && selectedCount === candidates.length;
+  const phraseCount = candidates.filter((c) => isPhraseOrIdiom(toPreviewVocabStub(c))).length;
 
   const updateOne = (tempId: string, patch: Partial<AICandidateItem>) => {
     onChangeCandidates(candidates.map((c) => (c.tempId === tempId ? { ...c, ...patch } : c)));
@@ -81,6 +82,11 @@ export function GenerationPreview({
             <h3 className="text-sm font-semibold">
               {t.aiStudio.previewTitle} ({selectedCount}/{candidates.length})
             </h3>
+            {phraseCount > 0 ? (
+              <Badge tone="neutral">
+                {phraseCount} {t.aiStudio.phrasesCountBadge}
+              </Badge>
+            ) : null}
             {usageText ? <Badge tone="primary">{usageText}</Badge> : null}
             {droppedCount > 0 ? <Badge tone="warning">-{droppedCount}</Badge> : null}
           </div>

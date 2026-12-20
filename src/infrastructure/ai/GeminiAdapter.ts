@@ -51,7 +51,7 @@ export class GeminiAdapter implements AIProvider {
         contents: [{ role: 'user', parts: userParts }],
         generationConfig: {
           temperature: request.temperature ?? 0.3,
-          maxOutputTokens: request.maxTokens ?? 4000,
+          maxOutputTokens: request.maxTokens ?? 8192,
           ...(request.jsonMode === false ? {} : { responseMimeType: 'application/json' }),
         },
       };

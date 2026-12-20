@@ -510,7 +510,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     const now = new Date().toISOString();
     const ownerId = get().user?.id ?? null;
     const existingById = new Map(get().items.map((i) => [i.id, i]));
-    const prepared = items.map((it) => {
+    const dedupedById = new Map<string, VocabularyItem>();
+    for (const it of items) {
+      if (it?.id) dedupedById.set(it.id, it);
+    }
+    const prepared = Array.from(dedupedById.values()).map((it) => {
       const prev = existingById.get(it.id);
       return {
         ...it,

@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { parseAndValidateAIJson, runSemanticValidation } from '@/core/schemas/ai-output.schema';
+import {
+  parseAndValidateAIJson,
+  runSemanticValidation,
+} from '@/core/schemas/ai-output.schema';
 import { getDefaultSystemPrompt, resolveSystemPrompt } from '@/infrastructure/ai/prompts';
 import { AIRequestCache } from '@/infrastructure/ai/AIRequestCache';
-import { cleanExplanationText } from '@/infrastructure/ai/AIService';
+import { cleanExplanationText, splitTextIntoSmartChunks } from '@/infrastructure/ai/AIService';
 
 describe('AI output schema & semantic validation', () => {
   it('strips markdown fences, validates valid items, and drops invalid entries', () => {
@@ -46,6 +49,7 @@ describe('AI output schema & semantic validation', () => {
       antonyms: [],
       collocations: [],
       examples: [{ en: 'The policy improved growth.', vi: '', blank: 'mitigate' }],
+      original_sentence: '',
       tags: [],
       difficulty: 3,
     });
@@ -99,5 +103,37 @@ describe('AI output schema & semantic validation', () => {
       cleanExplanationText('```json\n{"nuance":"Sắc thái trang trọng.","mistakes":"Hay nhầm giới từ."}\n```')
     ).toBe('Sắc thái trang trọng.\n\nHay nhầm giới từ.');
     expect(cleanExplanationText('Văn bản thuần tiếng Việt.')).toBe('Văn bản thuần tiếng Việt.');
+  });
+
+  it('coerces null fields, collocation item_types, and salvages truncated JSON streams', () => {
+    const truncated = `{"items":[
+      {"term":"bear the brunt of","item_type":"collocation","pos":null,"ipa":null,"meanings_vi":"gánh chịu hậu quả nặng nề","definition_en":null,"examples":["Low-income areas bear the brunt of heatwaves."],"original_sentence":null,"difficulty":"4"},
+      {"term":"stark contrast","type":"idiom","meanings_vi":["sự tương phản rõ rệt"],"difficulty":9},
+      {"term":"cut_off_item","meanings_vi":["dở dang`;
+
+    const res = parseAndValidateAIJson(truncated);
+    expect(res.items).toHaveLength(2);
+    expect(res.items[0]!.term).toBe('bear the brunt of');
+    expect(res.items[0]!.item_type).toBe('phrase');
+    expect(res.items[0]!.difficulty).toBe(4);
+    expect(res.items[0]!.meanings_vi).toEqual(['gánh chịu hậu quả nặng nề']);
+    expect(res.items[1]!.item_type).toBe('phrase');
+    expect(res.items[1]!.difficulty).toBe(5);
+  });
+
+  it('splits multi-paragraph IELTS passages into balanced chunks and strips legacy 8-18 cap', () => {
+    const p1 = 'Urban sprawl alters microclimates across major metropolitan regions. '.repeat(12);
+    const p2 = 'Retrofitting commercial districts with permeable pavements mitigates runoff. '.repeat(12);
+    const p3 = 'Policymakers must introduce targeted fiscal incentives and streamline codes. '.repeat(12);
+    const passage = `${p1}\n\n${p2}\n\n${p3}`;
+
+    const chunks = splitTextIntoSmartChunks(passage, 'deep');
+    expect(chunks.length).toBe(3);
+    expect(chunks.every((c) => c.length > 200)).toBe(true);
+
+    const legacyCleaned = resolveSystemPrompt('passage_extraction', {
+      passage_extraction: 'Extract 8-18 academic words.\nReturn ONLY valid JSON {"items":[]}',
+    });
+    expect(legacyCleaned).not.toContain('Extract 8-18');
   });
 });

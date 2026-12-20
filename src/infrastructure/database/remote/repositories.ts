@@ -118,16 +118,31 @@ export class RemoteVocabularyRepository {
 
   async upsertItems(items: VocabularyItem[], userId: string, schemaMode: DetectedSchemaMode): Promise<void> {
     if (!items.length) return;
+    // Deduplicate by id within the same batch to prevent Postgres 21000 ON CONFLICT error
+    const dedupedById = new Map<string, VocabularyItem>();
+    for (const item of items) {
+      if (item?.id) dedupedById.set(item.id, item);
+    }
+    const uniqueItems = Array.from(dedupedById.values());
+
     if (schemaMode === 'v2') {
-      const rows = items.map((i) => toV2RemoteItemPayload(i, userId));
-      const { error } = await this.client.from('vocabulary_items').upsert(rows, { onConflict: 'id' });
-      if (error) throw error;
+      const rows = uniqueItems.map((i) => toV2RemoteItemPayload(i, userId));
+      for (let i = 0; i < rows.length; i += 100) {
+        const { error } = await this.client
+          .from('vocabulary_items')
+          .upsert(rows.slice(i, i + 100), { onConflict: 'id' });
+        if (error) throw error;
+      }
     } else {
-      const active = items.filter((i) => !i.deleted_at);
+      const active = uniqueItems.filter((i) => !i.deleted_at);
       if (!active.length) return;
       const rows = active.map(toLegacyRemoteItemPayload);
-      const { error } = await this.client.from('vocabulary_items').upsert(rows, { onConflict: 'id' });
-      if (error) throw error;
+      for (let i = 0; i < rows.length; i += 100) {
+        const { error } = await this.client
+          .from('vocabulary_items')
+          .upsert(rows.slice(i, i + 100), { onConflict: 'id' });
+        if (error) throw error;
+      }
     }
   }
 
@@ -166,23 +181,32 @@ export class RemoteVocabularyRepository {
 
   async upsertSetLinks(links: VocabularySetItem[], userId: string, schemaMode: DetectedSchemaMode): Promise<void> {
     if (!links.length) return;
+    const deduped = new Map<string, VocabularySetItem>();
+    for (const l of links) {
+      if (l?.set_id && l?.item_id) deduped.set(`${l.set_id}::${l.item_id}`, l);
+    }
+    const uniqueLinks = Array.from(deduped.values());
     const rows =
       schemaMode === 'v2'
-        ? links.map((l) => ({
+        ? uniqueLinks.map((l) => ({
             set_id: l.set_id,
             item_id: l.item_id,
             position: l.position,
             added_at: l.added_at,
           }))
-        : links.map((l) => ({
+        : uniqueLinks.map((l) => ({
             set_id:
               l.set_id === 'set_ielts_starter' || l.set_id === 'set_manual'
                 ? `${l.set_id}_${userId.slice(0, 8)}`
                 : l.set_id,
             item_id: l.item_id,
           }));
-    const { error } = await this.client.from('vocabulary_set_items').upsert(rows, { onConflict: 'set_id,item_id' });
-    if (error) throw error;
+    for (let i = 0; i < rows.length; i += 200) {
+      const { error } = await this.client
+        .from('vocabulary_set_items')
+        .upsert(rows.slice(i, i + 200), { onConflict: 'set_id,item_id' });
+      if (error) throw error;
+    }
   }
 
   async deleteSetLink(setId: string, itemId: string, userId: string, schemaMode: DetectedSchemaMode): Promise<void> {

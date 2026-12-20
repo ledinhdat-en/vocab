@@ -39,7 +39,7 @@ export class DeepInfraAdapter implements AIProvider {
             { role: 'user', content: request.userPrompt },
           ],
           temperature: request.temperature ?? 0.3,
-          max_tokens: request.maxTokens ?? 4000,
+          max_tokens: request.maxTokens ?? 8192,
         }),
         signal: controller.signal,
       });

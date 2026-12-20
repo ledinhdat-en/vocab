@@ -6,8 +6,8 @@ const ALLOWED_MODELS = new Set([DEFAULT_MODEL, ...FALLBACK_MODELS]);
 const MAX_INPUT_CHARS = 12000;
 const MAX_SYSTEM_CHARS = 4000;
 const MAX_KEY_ATTEMPTS = 2;
-const UPSTREAM_TIMEOUT_MS = 10000;
-const UPSTREAM_VIDEO_TIMEOUT_MS = 28000;
+const UPSTREAM_TIMEOUT_MS = 25000;
+const UPSTREAM_VIDEO_TIMEOUT_MS = 35000;
 const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 const DAILY_REQUEST_LIMIT = Math.max(1, Number(Deno.env.get("AI_DAILY_LIMIT") || "40"));
 
@@ -108,7 +108,9 @@ async function callGemini(
   parts.push({ text: prompt });
   const body: Record<string, unknown> = {
     contents: [{ role: "user", parts }],
-    ...(jsonMode ? { generationConfig: { responseMimeType: "application/json" } } : {}),
+    ...(jsonMode
+      ? { generationConfig: { responseMimeType: "application/json", maxOutputTokens: 8192 } }
+      : {}),
   };
   if (systemInstruction) {
     body.systemInstruction = { parts: [{ text: systemInstruction }] };

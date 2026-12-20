@@ -41,8 +41,8 @@ export const APP_CONFIG = {
   },
   aiLimits: {
     maxPassageChars: 12000,
-    maxWordsBatch: 40,
-    minActionGapMs: 3000,
+    maxWordsBatch: 60,
+    minActionGapMs: 900,
     requestTimeoutMs: 45000,
     requestVideoTimeoutMs: 120000,
     cacheMaxEntries: 40,

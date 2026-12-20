@@ -11,6 +11,7 @@ import {
   X,
   ChevronDown,
   ChevronUp,
+  BookOpen,
 } from 'lucide-react';
 import { PageContainer } from '@/components/layout/PageContainer';
 import { Button } from '@/components/ui/Button';
@@ -20,6 +21,7 @@ import { EmptyState } from '@/components/common/States';
 import { useAppStore } from '@/stores/app.store';
 import { useUIStore } from '@/stores/ui.store';
 import { aiService } from '@/infrastructure/ai/AIService';
+import type { ExtractionDepth } from '@/infrastructure/ai/prompts';
 import type { AICandidateItem } from '@/core/domain/ai';
 import { createManualVocabularyItem } from '@/core/services/VocabularyService';
 import { parseTranscriptText } from '@/core/utils/transcript';
@@ -33,6 +35,15 @@ import { useI18n } from '@/core/i18n/useI18n';
 
 type StudioTab = 'words' | 'extract' | 'history';
 type ExtractSourceMode = 'passage' | 'transcript';
+
+const SAMPLE_IELTS_PASSAGE = {
+  title: 'IELTS Reading — Urban Microclimates & Resilient Architecture',
+  text: [
+    'Over the past half-century, unchecked urban sprawl has fundamentally altered local microclimates across major metropolitan areas. As expanses of vegetation are systematically replaced by heat-absorbing asphalt and concrete, cities experience a pronounced urban heat-island effect that can elevate ambient temperatures by several degrees compared with surrounding rural hinterlands. Far from being a mere inconvenience, these thermal anomalies exacerbate air pollution, strain municipal power grids during peak demand, and pose a grave threat to vulnerable populations. Empirical studies consistently demonstrate that low-income neighbourhoods bear the brunt of extreme heatwaves, largely because historical zoning policies left them devoid of tree canopies and accessible green spaces, thereby entrenching socioeconomic disparities.',
+    'In response to mounting climate pressures, urban planners and architects recognize an urgent imperative to rethink conventional building paradigms rather than merely maintaining the status quo. Retrofitting ageing commercial districts with vegetated rooftops, vertical gardens, and permeable pavements has emerged as a pragmatic strategy to mitigate stormwater runoff while simultaneously cooling street-level corridors. When integrated thoughtfully, green infrastructure does far more than regulate temperature: it fosters urban biodiversity by restoring fragmented habitats for pollinators and indigenous flora. This holistic approach stands in stark contrast to short-sighted reliance on energy-intensive air conditioning, which ironically vents waste heat outdoors and compounds the very problem it seeks to alleviate.',
+    'Furthermore, a growing body of compelling evidence links daily exposure to naturalistic urban environments with measurable cognitive and psychological benefits. Residents living in close proximity to biodiverse parks exhibit lower cortisol levels, reduced mental fatigue, and stronger social cohesion, all of which bolster long-term public health outcomes and curb healthcare expenditure. Nevertheless, widespread adoption still faces formidable obstacles, most notably prohibitive upfront capital costs and fragmented regulatory jurisdictions that hamper coordinated municipal action. Overcoming these hurdles requires a concerted effort from policymakers to introduce targeted fiscal incentives, streamline building codes, and strike a delicate balance between high-density housing targets and ecological resilience.',
+  ].join('\n\n'),
+};
 
 function resolveInitialRoute(params: URLSearchParams): {
   tab: StudioTab;
@@ -60,6 +71,7 @@ export function AIStudioPage() {
 
   const [tab, setTab] = useState<StudioTab>(initial.tab);
   const [extractMode, setExtractMode] = useState<ExtractSourceMode>(initial.extractMode);
+  const [extractionDepth, setExtractionDepth] = useState<ExtractionDepth>('deep');
 
   const items = useAppStore((s) => s.items);
   const aiProvider = useAppStore((s) => s.aiProvider);
@@ -204,7 +216,8 @@ export function AIStudioPage() {
           cfg,
           items,
           setStageText,
-          signal
+          signal,
+          extractionDepth
         );
         setLastAIUsage(res.usageText);
         openPreview({
@@ -225,7 +238,8 @@ export function AIStudioPage() {
           cfg,
           items,
           setStageText,
-          signal
+          signal,
+          extractionDepth
         );
         setLastAIUsage(res.usageText);
         openPreview({
@@ -382,7 +396,8 @@ export function AIStudioPage() {
           cfg,
           items,
           setStageText,
-          signal
+          signal,
+          extractionDepth
         );
         setLastAIUsage(fallbackRes.usageText);
         openPreview({
@@ -426,7 +441,8 @@ export function AIStudioPage() {
           cfg,
           items,
           setStageText,
-          signal
+          signal,
+          extractionDepth
         );
         setLastAIUsage(res.usageText);
         openPreview({
@@ -472,7 +488,8 @@ export function AIStudioPage() {
           cfg,
           items,
           setStageText,
-          signal
+          signal,
+          extractionDepth
         );
         setLastAIUsage(res.usageText);
         openPreview({
@@ -698,6 +715,53 @@ export function AIStudioPage() {
                 </Button>
               ) : null}
             </div>
+          </div>
+
+          {/* Extraction depth control + sample IELTS passage loader */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-text-secondary font-medium">{t.aiStudio.depthLabel}:</span>
+              <div className="inline-flex p-0.5 rounded-[8px] bg-surface-secondary border border-border">
+                <button
+                  type="button"
+                  onClick={() => setExtractionDepth('deep')}
+                  className={`px-2.5 py-1 rounded-[6px] text-xs font-medium transition-ui ${
+                    extractionDepth === 'deep'
+                      ? 'bg-primary text-primary-foreground shadow-subtle'
+                      : 'text-text-secondary hover:text-text-primary'
+                  }`}
+                >
+                  {t.aiStudio.depthDeep}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExtractionDepth('standard')}
+                  className={`px-2.5 py-1 rounded-[6px] text-xs font-medium transition-ui ${
+                    extractionDepth === 'standard'
+                      ? 'bg-primary text-primary-foreground shadow-subtle'
+                      : 'text-text-secondary hover:text-text-primary'
+                  }`}
+                >
+                  {t.aiStudio.depthStandard}
+                </button>
+              </div>
+            </div>
+
+            {extractMode === 'passage' ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={isBusy}
+                onClick={() => {
+                  setPassageTitle(SAMPLE_IELTS_PASSAGE.title);
+                  setPassageInput(SAMPLE_IELTS_PASSAGE.text);
+                  pushToast(t.aiStudio.sampleLoadedToast, 'info');
+                }}
+              >
+                <BookOpen className="w-3.5 h-3.5 text-primary" />
+                <span>{t.aiStudio.loadSamplePassage}</span>
+              </Button>
+            ) : null}
           </div>
 
           {extractMode === 'passage' ? (

@@ -5,9 +5,29 @@ import { getSupabaseClient } from '@/infrastructure/database/remote/supabase';
 import { cleanApiKey, type AIProvider } from './AIProvider';
 import { redactSecrets } from '@/core/utils/errors';
 
+let globalLastPoolCallAt = 0;
+
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 export class EdgeFunctionPoolAdapter implements AIProvider {
   readonly type = 'pool_gemini' as const;
-  private lastActionAt = 0;
   private inFlight = false;
 
   constructor(readonly model: string = APP_CONFIG.geminiDefaultModel) {}
@@ -73,14 +93,14 @@ export class EdgeFunctionPoolAdapter implements AIProvider {
       throw new Error('Đang có một yêu cầu AI khác đang chạy. Vui lòng chờ hoàn tất.');
     }
     const now = Date.now();
-    const gap = now - this.lastActionAt;
-    if (this.lastActionAt > 0 && gap < APP_CONFIG.aiLimits.minActionGapMs) {
-      const waitSec = Math.ceil((APP_CONFIG.aiLimits.minActionGapMs - gap) / 1000);
-      throw new Error(`Vui lòng chờ ${waitSec}s trước lượt gọi AI tiếp theo.`);
+    const minGapMs = 900;
+    const gap = now - globalLastPoolCallAt;
+    if (globalLastPoolCallAt > 0 && gap < minGapMs) {
+      await sleepWithAbort(minGapMs - gap, request.signal);
     }
 
     this.inFlight = true;
-    this.lastActionAt = now;
+    globalLastPoolCallAt = Date.now();
     try {
       const data = await this.callEdgeFunction(
         {
