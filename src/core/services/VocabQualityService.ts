@@ -2,12 +2,14 @@ import {
   deriveVerificationStatus,
   EXPRESSION_TYPES,
   inferExpressionType,
+  isSentenceStructureTerm,
   type ExpressionType,
   type VerificationStatus,
   type VocabularyItem,
 } from '@/core/domain/vocabulary';
 
 export type VocabQualityIssueCode =
+  | 'mislabeled_structure'
   | 'mislabeled_phrasal_verb'
   | 'unlemmatized_term'
   | 'tautological_collocation'
@@ -340,6 +342,20 @@ export function inspectVocabularyQuality(item: {
       pos: item.pos,
     });
 
+  // 0. Mislabeled sentence structure (e.g. "a fondness for something comes through in something" labeled as collocation)
+  if (
+    isSentenceStructureTerm(term, item.pos) &&
+    (!/\b(structure|pattern|construction)\b/i.test(pos) || item.expression_type !== 'structure')
+  ) {
+    issues.push({
+      code: 'mislabeled_structure',
+      severity: 'warning',
+      field: 'pos',
+      messageVi: `"${term}" là cấu trúc câu (structure), đang bị gắn sai nhãn "${item.pos || 'collocation'}".`,
+      messageEn: `"${term}" is a grammatical/sentence structure, currently mislabeled as "${item.pos || 'collocation'}".`,
+    });
+  }
+
   // 1. Mislabeled phrasal verb (e.g. "struck on", "taken shape", "keen on")
   if (pos.includes('phrasal')) {
     const first = words[0] || '';
@@ -467,6 +483,7 @@ export function summarizeDatasetHealth(items: VocabularyItem[]): DatasetHealthSu
     idiom: 0,
     fixed_expression: 0,
     academic_phrase: 0,
+    structure: 0,
   };
   const byVerificationStatus: Record<VerificationStatus, number> = {
     unverified: 0,
@@ -513,5 +530,73 @@ export function summarizeDatasetHealth(items: VocabularyItem[]): DatasetHealthSu
     byExpressionType,
     byVerificationStatus,
     flaggedItems,
+  };
+}
+
+/**
+ * Deterministically repairs clearly mislabeled structural & POS metadata on existing vocabulary records
+ * (0 tokens, idempotent: returns null when the record already has accurate labels).
+ */
+export function repairVocabularyItemLabels(item: VocabularyItem): VocabularyItem | null {
+  if (item.deleted_at) return null;
+  const term = String(item.term || '').trim();
+  if (!term) return null;
+
+  const words = term.toLowerCase().split(/\s+/).filter(Boolean);
+  const posLower = String(item.pos || '').trim().toLowerCase();
+
+  let nextItemType = item.item_type;
+  let nextExprType =
+    item.expression_type ??
+    inferExpressionType({
+      term,
+      pos: item.pos,
+      item_type: item.item_type,
+    });
+  let nextPos = item.pos;
+  let changed = false;
+
+  // 1. Reclassify slot-bearing sentence structures mislabeled as collocation/phrase
+  if (isSentenceStructureTerm(term, item.pos, item.item_type)) {
+    if (nextItemType !== 'structure') {
+      nextItemType = 'structure';
+      changed = true;
+    }
+    if (nextExprType !== 'structure') {
+      nextExprType = 'structure';
+      changed = true;
+    }
+    if (!/\b(structure|pattern|construction)\b/i.test(posLower)) {
+      nextPos = 'structure';
+      changed = true;
+    }
+  } else if (posLower.includes('phrasal')) {
+    // 2. Repair adjective+prep ("struck on") or verb+noun ("taken shape") mislabeled as phrasal verb
+    const first = words[0] || '';
+    const second = words[1] || '';
+    const particleCandidate = OBJECT_PLACEHOLDERS.has(second) ? words[2] || '' : second;
+    if (ADJECTIVE_OR_PARTICIPLE_HEADS.has(first)) {
+      nextPos = 'adjective phrase';
+      nextExprType = 'fixed_expression';
+      changed = true;
+    } else if (
+      words.length >= 2 &&
+      (!PHRASAL_PARTICLES.has(particleCandidate) || IRREGULAR_PARTICIPLE_HEADS.has(first))
+    ) {
+      nextPos = 'collocation';
+      nextExprType = 'collocation';
+      changed = true;
+    }
+  }
+
+  if (!changed) return null;
+
+  return {
+    ...item,
+    item_type: nextItemType,
+    expression_type: nextExprType,
+    pos: nextPos,
+    revision: (item.revision || 1) + 1,
+    updated_at: new Date().toISOString(),
   };
 }

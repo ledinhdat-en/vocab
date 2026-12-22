@@ -154,13 +154,15 @@ export function createManualVocabularyItem(params: {
   const id = params.forceNewId ? `${baseSlug}_${uid('sense').slice(-6)}` : `${baseSlug}_${Math.random().toString(36).slice(2, 6)}`;
   const meanings = (params.meaningsVi || []).map((m) => m.trim()).filter(Boolean);
   const pos = (params.pos || '').trim();
-  const item_type: VocabularyItem['item_type'] = term.includes(' ') ? 'phrase' : 'word';
+  const rawItemType: VocabularyItem['item_type'] = term.includes(' ') ? 'phrase' : 'word';
   const expression_type = inferExpressionType({
     term,
     pos,
-    item_type,
+    item_type: rawItemType,
     explicit: params.expressionType,
   });
+  const item_type: VocabularyItem['item_type'] =
+    expression_type === 'structure' ? 'structure' : rawItemType;
   const ai_generated = Boolean(params.aiGenerated);
   const verification_status: VerificationStatus =
     params.verificationStatus ?? (ai_generated ? 'unverified' : 'human_verified');

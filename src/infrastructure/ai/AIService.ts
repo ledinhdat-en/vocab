@@ -244,13 +244,14 @@ export class AIService {
       const cleanedCollocations = item.collocations.filter(
         (c) => !hasTautologicalRootRepetition(c)
       );
-      const item_type = item.item_type ?? (item.term.includes(' ') ? 'phrase' : 'word');
+      const rawItemType = item.item_type ?? (item.term.includes(' ') ? 'phrase' : 'word');
       const expression_type = inferExpressionType({
         term: item.term,
         pos: item.pos,
-        item_type,
+        item_type: rawItemType,
         explicit: item.expression_type,
       });
+      const item_type = expression_type === 'structure' ? 'structure' : rawItemType;
       const sanitizedOutput: AIVocabularyItemOutput = {
         ...item,
         item_type,

@@ -2,11 +2,12 @@ export type VocabularyItemType = 'word' | 'phrase' | 'structure';
 
 export type ExpressionType =
   | 'single_word'
+  | 'collocation'
   | 'phrasal_verb'
   | 'idiom'
-  | 'collocation'
   | 'fixed_expression'
-  | 'academic_phrase';
+  | 'academic_phrase'
+  | 'structure';
 
 export const EXPRESSION_TYPES: readonly ExpressionType[] = [
   'single_word',
@@ -15,6 +16,7 @@ export const EXPRESSION_TYPES: readonly ExpressionType[] = [
   'idiom',
   'fixed_expression',
   'academic_phrase',
+  'structure',
 ];
 
 export type ReviewStatus = 'unreviewed' | 'reviewed' | 'edited' | 'verified';
@@ -174,8 +176,50 @@ const FIXED_FRAME_PREFIXES = [
   'in accordance with',
 ];
 
+const STRUCTURE_SLOT_RE =
+  /\b(something|someone|somebody|sth|sb|one's|oneself|v-ing|to-v|that-clause|clause)\b|\.{3}|…/i;
+
+const STRUCTURE_POS_RE = /\b(structure|pattern|construction|grammar|sentence frame|clause)\b/i;
+
+const STRUCTURE_FRAME_RE =
+  /\b(far from being|not so much\b.+\bas\b|little did\b|no sooner\b.+\bthan\b|had it not been for|be tantamount to|what strikes .+ about|there is a growing body of|it is imperative that|comes through in|come through in|whether .+ or|the more .+ the more)\b/i;
+
 /**
- * Deterministically classifies any vocabulary entry into 1 of 6 granular lexical types.
+ * Detects grammatical / rhetorical sentence structures (slot-bearing patterns or clause frames)
+ * such as "a fondness for something comes through in something", "not so much A as B", "far from being X".
+ */
+export function isSentenceStructureTerm(
+  term: string,
+  pos?: string,
+  itemType?: VocabularyItemType
+): boolean {
+  const cleanTerm = String(term || '').trim();
+  const words = cleanTerm.split(/\s+/).filter(Boolean);
+  if (words.length <= 1) return false;
+
+  const cleanPos = String(pos || '').trim().toLowerCase();
+  if (itemType === 'structure' || STRUCTURE_POS_RE.test(cleanPos)) {
+    return true;
+  }
+
+  // Keep short 2-3 word phrasal verbs with object placeholder (e.g. "put sb off") as phrasal_verb
+  if (words.length <= 3 && cleanPos.includes('phrasal')) {
+    return false;
+  }
+
+  if (words.length >= 4 && STRUCTURE_SLOT_RE.test(cleanTerm)) {
+    return true;
+  }
+
+  if (STRUCTURE_FRAME_RE.test(cleanTerm)) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Deterministically classifies any vocabulary entry into 1 of 7 granular lexical types.
  */
 export function inferExpressionType(params: {
   term: string;
@@ -183,6 +227,19 @@ export function inferExpressionType(params: {
   item_type?: VocabularyItemType;
   explicit?: unknown;
 }): ExpressionType {
+  const term = String(params.term || '').trim();
+  const lowerTerm = term.toLowerCase();
+  const words = lowerTerm.split(/\s+/).filter(Boolean);
+  if (words.length <= 1) return 'single_word';
+
+  const pos = String(params.pos || '').trim().toLowerCase();
+  const firstWord = words[0]!;
+
+  // Slot-bearing sentence patterns & clause frames are ALWAYS 'structure', even if mislabeled 'collocation'
+  if (isSentenceStructureTerm(term, pos, params.item_type)) {
+    return 'structure';
+  }
+
   if (typeof params.explicit === 'string') {
     const clean = params.explicit.trim().toLowerCase().replace(/[\s-]+/g, '_');
     if (
@@ -191,27 +248,15 @@ export function inferExpressionType(params: {
       clean === 'idiom' ||
       clean === 'collocation' ||
       clean === 'fixed_expression' ||
-      clean === 'academic_phrase'
+      clean === 'academic_phrase' ||
+      clean === 'structure'
     ) {
-      // Guard against common AI mislabeling: single token cannot be multi-word,
-      // and adjective+preposition (e.g. "struck on", "devoid of") is fixed_expression, not phrasal_verb
-      const words = params.term.trim().split(/\s+/).filter(Boolean);
-      if (words.length <= 1) return 'single_word';
-      const firstWord = words[0]!.toLowerCase();
       if (clean === 'phrasal_verb' && ADJECTIVE_PREP_HEADS.has(firstWord)) {
         return 'fixed_expression';
       }
       return clean;
     }
   }
-
-  const term = String(params.term || '').trim();
-  const lowerTerm = term.toLowerCase();
-  const words = lowerTerm.split(/\s+/).filter(Boolean);
-  if (words.length <= 1) return 'single_word';
-
-  const pos = String(params.pos || '').trim().toLowerCase();
-  const firstWord = words[0]!;
 
   if (pos.includes('idiom') || pos.includes('proverb')) return 'idiom';
 
@@ -231,7 +276,7 @@ export function inferExpressionType(params: {
 
   if (pos.includes('phrasal')) {
     // Past participle + noun like "taken shape" is a collocation/idiom, not a phrasal verb
-    if (firstWord === 'taken' || firstWord === 'take' && words[1] === 'shape') {
+    if (firstWord === 'taken' || (firstWord === 'take' && words[1] === 'shape')) {
       return 'collocation';
     }
     return 'phrasal_verb';
@@ -239,12 +284,7 @@ export function inferExpressionType(params: {
 
   if (pos.includes('colloc')) return 'collocation';
 
-  if (
-    params.item_type === 'structure' ||
-    pos.includes('academic') ||
-    pos.includes('structure') ||
-    words.length >= 4
-  ) {
+  if (pos.includes('academic') || words.length >= 4) {
     return 'academic_phrase';
   }
 

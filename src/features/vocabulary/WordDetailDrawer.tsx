@@ -129,16 +129,22 @@ export function WordDetailDrawer() {
       : item.examples;
     const cleanTerm = term.trim();
     const cleanPos = pos.trim();
+    const nextExprType = inferExpressionType({
+      term: cleanTerm,
+      pos: cleanPos,
+      item_type: cleanTerm.includes(' ') ? 'phrase' : 'word',
+    });
 
     await saveItem({
       ...item,
       term: cleanTerm,
-      item_type: cleanTerm.includes(' ') ? 'phrase' : 'word',
-      expression_type: inferExpressionType({
-        term: cleanTerm,
-        pos: cleanPos,
-        item_type: cleanTerm.includes(' ') ? 'phrase' : 'word',
-      }),
+      item_type:
+        nextExprType === 'structure'
+          ? 'structure'
+          : cleanTerm.includes(' ')
+            ? 'phrase'
+            : 'word',
+      expression_type: nextExprType,
       ipa: ipa.trim(),
       pos: cleanPos,
       meanings_vi: splitCsv(meanings).length ? splitCsv(meanings) : ['(chưa có nghĩa)'],

@@ -28,6 +28,7 @@ export const VocabularyItemSchema = z.object({
       'collocation',
       'fixed_expression',
       'academic_phrase',
+      'structure',
     ])
     .optional(),
   pos: z.string().max(60).default(''),
@@ -162,6 +163,8 @@ export function normalizeRawVocabularyItem(
     item_type,
     explicit: raw.expression_type,
   });
+  const normalizedItemType: VocabularyItem['item_type'] =
+    expression_type === 'structure' ? 'structure' : item_type;
 
   const ai_generated = defaults?.ai_generated ?? Boolean(raw.ai_generated);
   const rawMeta =
@@ -222,7 +225,7 @@ export function normalizeRawVocabularyItem(
     owner_id: typeof raw.owner_id === 'string' ? raw.owner_id : null,
     term,
     normalized_term: normalizeAnswer(term),
-    item_type,
+    item_type: normalizedItemType,
     expression_type,
     pos,
     ipa: String(raw.ipa ?? '').trim(),

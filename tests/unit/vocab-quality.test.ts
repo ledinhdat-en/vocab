@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { inferExpressionType } from '@/core/domain/vocabulary';
 import {
   inspectVocabularyQuality,
+  repairVocabularyItemLabels,
   summarizeDatasetHealth,
 } from '@/core/services/VocabQualityService';
 import { createManualVocabularyItem } from '@/core/services/VocabularyService';
@@ -150,5 +151,40 @@ describe('ExpressionType classification & VocabQualityService audit rules', () =
     expect(q.promptSub).toContain('Cambridge IELTS 18');
     expect(q.accepted).toContain('taken shape');
     expect(q.accepted).toContain('take shape');
+  });
+
+  it('classifies slot-bearing sentence structures like "a fondness for something comes through in something" as structure and auto-repairs existing mislabeled data idempotently', () => {
+    const mislabeled = {
+      ...createManualVocabularyItem({
+        term: 'a fondness for something comes through in something',
+        pos: 'collocation',
+        meaningsVi: ['sự yêu thích cái gì thể hiện rõ qua cái gì'],
+      }),
+      item_type: 'phrase' as const,
+      expression_type: 'collocation' as const,
+      pos: 'collocation',
+    };
+
+    expect(
+      inferExpressionType({
+        term: mislabeled.term,
+        pos: 'collocation',
+        explicit: 'collocation',
+      })
+    ).toBe('structure');
+
+    const issues = inspectVocabularyQuality(mislabeled);
+    expect(issues.some((i) => i.code === 'mislabeled_structure')).toBe(true);
+
+    const repaired = repairVocabularyItemLabels(mislabeled);
+    expect(repaired).not.toBeNull();
+    expect(repaired!.item_type).toBe('structure');
+    expect(repaired!.expression_type).toBe('structure');
+    expect(repaired!.pos).toBe('structure');
+    expect(repaired!.revision).toBe(mislabeled.revision + 1);
+
+    // Idempotent: running repair again returns null
+    expect(repairVocabularyItemLabels(repaired!)).toBeNull();
+    expect(matchesSmartFilter(repaired!, 'expr:structure')).toBe(true);
   });
 });

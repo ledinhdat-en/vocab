@@ -17,7 +17,10 @@ import {
   type VerifiableField,
   type VocabularyItem,
 } from '@/core/domain/vocabulary';
-import { summarizeDatasetHealth } from '@/core/services/VocabQualityService';
+import {
+  repairVocabularyItemLabels,
+  summarizeDatasetHealth,
+} from '@/core/services/VocabQualityService';
 import { normalizeAnswer } from '@/core/utils/normalize';
 import { getErrorMessage } from '@/core/utils/errors';
 import { aiService } from '@/infrastructure/ai/AIService';
@@ -82,6 +85,28 @@ export function AuditWorkspace({
     [items]
   );
 
+  const localRepairable = useMemo(
+    () =>
+      items
+        .map((it) => repairVocabularyItemLabels(it))
+        .filter((x): x is VocabularyItem => x !== null),
+    [items]
+  );
+
+  const handleAutoFixLocal = async () => {
+    if (!localRepairable.length) return;
+    setApplying(true);
+    try {
+      await saveBatchItems(localRepairable, null);
+      pushToast(
+        `${t.aiStudio.auditAutoFixDoneToast} ${localRepairable.length} ${t.common.words}.`,
+        'success'
+      );
+    } finally {
+      setApplying(false);
+    }
+  };
+
   const runBatchAudit = async (targets: VocabularyItem[]) => {
     if (!targets.length) return;
     const signal = beginAbortableRun();
@@ -125,7 +150,12 @@ export function AuditWorkspace({
           ...existing,
           term: nextTerm,
           normalized_term: normalizeAnswer(nextTerm),
-          item_type: nextTerm.includes(' ') ? 'phrase' : 'word',
+          item_type:
+            diff.proposed.expression_type === 'structure'
+              ? 'structure'
+              : nextTerm.includes(' ')
+                ? 'phrase'
+                : 'word',
           expression_type: diff.proposed.expression_type,
           pos: diff.proposed.pos,
           ipa: diff.proposed.ipa,
@@ -249,6 +279,17 @@ export function AuditWorkspace({
 
         {/* Action Buttons */}
         <div className="flex flex-wrap items-center gap-2 pt-1">
+          {localRepairable.length > 0 ? (
+            <Button
+              variant="primary"
+              disabled={isBusy || applying}
+              onClick={() => void handleAutoFixLocal()}
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              {`${t.aiStudio.auditAutoFixLocalBtn} (${localRepairable.length})`}
+            </Button>
+          ) : null}
+
           {health.flaggedItems.length > 0 ? (
             <Button
               variant="primary"

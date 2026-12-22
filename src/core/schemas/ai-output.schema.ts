@@ -98,9 +98,19 @@ const cleanExpressionType = z.preprocess((v) => {
   ) {
     return 'fixed_expression';
   }
-  if (norm === 'academic_phrase' || norm === 'structure') return 'academic_phrase';
+  if (
+    norm === 'structure' ||
+    norm === 'pattern' ||
+    norm === 'sentence_structure' ||
+    norm === 'clause' ||
+    norm === 'grammar' ||
+    norm === 'construction'
+  ) {
+    return 'structure';
+  }
+  if (norm === 'academic_phrase') return 'academic_phrase';
   return undefined;
-}, z.enum(['single_word', 'phrasal_verb', 'idiom', 'collocation', 'fixed_expression', 'academic_phrase']).optional());
+}, z.enum(['single_word', 'phrasal_verb', 'idiom', 'collocation', 'fixed_expression', 'academic_phrase', 'structure']).optional());
 
 export const AIVocabularyItemSchema = z.object({
   id: z.preprocess((v) => (v == null ? undefined : String(v)), z.string().optional()),
@@ -362,12 +372,13 @@ export function parseAndValidateAIJson(rawText: string): {
         item_type: resolvedItemType,
         explicit: val.expression_type ?? rawObj.expression_type ?? rawObj.item_type ?? rawObj.type,
       });
+      const finalItemType = resolvedExprType === 'structure' ? 'structure' : resolvedItemType;
       const uniqueMeanings = Array.from(
         new Set(val.meanings_vi.map((m) => m.trim()).filter(Boolean))
       );
       items.push({
         ...val,
-        item_type: resolvedItemType,
+        item_type: finalItemType,
         expression_type: resolvedExprType,
         meanings_vi: uniqueMeanings,
         accepted_answers: val.accepted_answers.length ? val.accepted_answers : [val.term],

@@ -323,6 +323,7 @@ export const TRANSLATIONS = {
         idiom: 'Thành ngữ',
         fixed_expression: 'Cụm cố định',
         academic_phrase: 'Cụm học thuật',
+        structure: 'Cấu trúc câu',
       },
       verificationStatuses: {
         unverified: 'Chưa kiểm duyệt',
@@ -507,6 +508,8 @@ export const TRANSLATIONS = {
       auditStatSuspect: 'Nghi vấn cần sửa',
       auditStatUnverified: 'Chưa kiểm duyệt',
       auditRunFlagged: 'Kiểm định mục nghi vấn',
+      auditAutoFixLocalBtn: 'Sửa nhanh nhãn cấu trúc & loại từ',
+      auditAutoFixDoneToast: 'Đã tự động chuẩn hóa nhãn cho',
       auditRunUnverified: 'Kiểm định lô chưa duyệt (20 mục)',
       auditCleanTitle: 'Không phát hiện lỗi hình thức nào',
       auditCleanDesc: 'Kho từ không có mục gắn sai phrasal verb, collocation lặp gốc từ hay từ trái nghĩa gượng. Bạn vẫn có thể kiểm định theo lô các từ chưa duyệt để rà soát nghĩa ngữ cảnh.',
@@ -928,6 +931,7 @@ export const TRANSLATIONS = {
         idiom: 'Idiom',
         fixed_expression: 'Fixed expression',
         academic_phrase: 'Academic phrase',
+        structure: 'Structure',
       },
       verificationStatuses: {
         unverified: 'Unverified',
@@ -1112,6 +1116,8 @@ export const TRANSLATIONS = {
       auditStatSuspect: 'Flagged suspects',
       auditStatUnverified: 'Unverified',
       auditRunFlagged: 'Audit flagged items',
+      auditAutoFixLocalBtn: 'Auto-fix structure & POS labels',
+      auditAutoFixDoneToast: 'Automatically repaired labels for',
       auditRunUnverified: 'Audit unverified batch (20)',
       auditCleanTitle: 'No formal anomalies detected',
       auditCleanDesc: 'No mislabeled phrasal verbs, tautological collocations, or awkward antonyms detected. You can still audit unverified batches for contextual sense accuracy.',

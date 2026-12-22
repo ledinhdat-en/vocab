@@ -23,6 +23,7 @@ import {
 import { getSupabaseClient } from '@/infrastructure/database/remote/supabase';
 import { syncService } from '@/core/services/SyncService';
 import { createCollection } from '@/core/services/VocabularyService';
+import { repairVocabularyItemLabels } from '@/core/services/VocabQualityService';
 import { findDuplicateSetGroups, normalizeSetTitle } from '@/core/services/SmartCategoryService';
 import { buildJsonBackup, type ParsedImportData } from '@/core/services/ExportService';
 import { generateUuid } from '@/core/utils/id';
@@ -349,7 +350,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   refreshFromLocal: async () => {
-    const [items, sets, setLinks, progressMap, logs, sessions, aiHistory] = await Promise.all([
+    const [rawItems, sets, setLinks, progressMap, logs, sessions, aiHistory] = await Promise.all([
       vocabRepo.getAllItems(false),
       vocabRepo.getAllSets(false),
       vocabRepo.getAllSetLinks(),
@@ -358,6 +359,24 @@ export const useAppStore = create<AppState>((set, get) => ({
       progressRepo.getAllSessions(),
       aiHistoryRepo.list(50),
     ]);
+
+    // Deterministic, idempotent auto-repair for mislabeled structures & POS (0 AI tokens)
+    const repaired: VocabularyItem[] = [];
+    const items = rawItems.map((it) => {
+      const fixed = repairVocabularyItemLabels(it);
+      if (fixed) {
+        repaired.push(fixed);
+        return fixed;
+      }
+      return it;
+    });
+    if (repaired.length > 0) {
+      await vocabRepo.putItems(repaired);
+      for (const fixed of repaired) {
+        void syncService.queueItemUpsert(fixed);
+      }
+    }
+
     items.sort((a, b) => b.created_at.localeCompare(a.created_at));
     sets.sort((a, b) => b.created_at.localeCompare(a.created_at));
     set({ items, sets, setLinks, progressMap, logs, sessions, aiHistory });
