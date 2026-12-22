@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { AnswerResult, CustomPracticeConfig, PracticeQuestion } from '@/core/domain/practice';
 import type { PracticeSession } from '@/core/domain/progress';
+import type { VocabularyItem } from '@/core/domain/vocabulary';
 import { LearningEngine } from '@/features/practice/LearningEngine';
 import {
   createPracticeSession,
@@ -29,6 +30,7 @@ interface PracticeState {
   giveUp: () => void;
   handleTimeout: () => void;
   nextQuestion: () => void;
+  deleteCurrentWord: () => Promise<VocabularyItem | null>;
   exitSession: () => void;
 }
 
@@ -219,6 +221,41 @@ export const usePracticeStore = create<PracticeState>((set, get) => ({
     if (get().phase !== 'feedback' || get().advancingLock) return;
     set({ advancingLock: true });
     get().loadCurrentQuestion();
+  },
+
+  deleteCurrentWord: async () => {
+    const { session, currentQuestion } = get();
+    if (!session || !currentQuestion) return null;
+    practiceTimer.stop();
+
+    const targetItem = currentQuestion.item;
+    const app = useAppStore.getState();
+    await app.deleteItem(targetItem.id);
+
+    const prefix = session.queue.slice(0, session.index);
+    const suffix = session.queue
+      .slice(session.index)
+      .filter((entry) => entry.itemId !== targetItem.id);
+    const nextQueue = [...prefix, ...suffix];
+
+    const updatedSession: PracticeSession = {
+      ...session,
+      queue: nextQueue,
+      total_questions: nextQueue.length,
+      updated_at: new Date().toISOString(),
+    };
+    void app.savePracticeSession(updatedSession);
+
+    set({
+      session: updatedSession,
+      currentQuestion: null,
+      phase: 'idle',
+      lastResult: null,
+      answeredLock: false,
+      advancingLock: false,
+    });
+    get().loadCurrentQuestion();
+    return targetItem;
   },
 
   exitSession: () => {

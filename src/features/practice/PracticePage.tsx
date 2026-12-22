@@ -14,12 +14,14 @@ import {
   Keyboard,
   X,
   ArrowRight,
+  Trash2,
 } from 'lucide-react';
 import { PageContainer } from '@/components/layout/PageContainer';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Input, Select } from '@/components/ui/Input';
 import { EmptyState } from '@/components/common/States';
+import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { useAppStore } from '@/stores/app.store';
 import { usePracticeStore } from '@/stores/practice.store';
 import { useUIStore } from '@/stores/ui.store';
@@ -52,6 +54,7 @@ export function PracticePage() {
   const submitChoice = usePracticeStore((s) => s.submitChoice);
   const submitTextInput = usePracticeStore((s) => s.submitTextInput);
   const nextQuestion = usePracticeStore((s) => s.nextQuestion);
+  const deleteCurrentWord = usePracticeStore((s) => s.deleteCurrentWord);
   const exitSession = usePracticeStore((s) => s.exitSession);
   const startNew = usePracticeStore((s) => s.startNew);
   const resumeSaved = usePracticeStore((s) => s.resumeSaved);
@@ -84,6 +87,7 @@ export function PracticePage() {
   const [mistakeExplanation, setMistakeExplanation] = useState<string | null>(null);
   const [explainingMistake, setExplainingMistake] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [confirmDeleteWord, setConfirmDeleteWord] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -134,7 +138,8 @@ export function PracticePage() {
       handlePracticeKeyDown(e, {
         phase,
         mode: currentQuestion.mode,
-        modalOpen: commandPaletteOpen || quickAddOpen || Boolean(detailItemId),
+        modalOpen:
+          commandPaletteOpen || quickAddOpen || Boolean(detailItemId) || confirmDeleteWord,
         onChoice: (idx) => submitChoice(idx),
         onSubmitText: () => {
           if (useTiles && !tilesComplete) return;
@@ -153,6 +158,7 @@ export function PracticePage() {
     commandPaletteOpen,
     quickAddOpen,
     detailItemId,
+    confirmDeleteWord,
     textInput,
     useTiles,
     tilesComplete,
@@ -305,6 +311,15 @@ export function PracticePage() {
                   ? '∞'
                   : formatTime(remainingSec)}
             </span>
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label={t.practice.deleteWordBtn}
+              title={t.practice.deleteWordBtn}
+              onClick={() => setConfirmDeleteWord(true)}
+            >
+              <Trash2 className="w-4 h-4 text-text-secondary hover:text-danger" />
+            </Button>
             <Button
               size="icon"
               variant="ghost"
@@ -582,6 +597,22 @@ export function PracticePage() {
         <div className="hidden sm:block pb-5 text-center text-[11px] text-text-secondary">
           {isChoice ? 'Phím 1–4 chọn đáp án · ' : ''}Enter submit / tiếp tục · Space phát âm · Shift+Space chậm
         </div>
+
+        <ConfirmDialog
+          open={confirmDeleteWord}
+          onOpenChange={setConfirmDeleteWord}
+          title={`${t.practice.deleteWordTitle} (${currentQuestion.item.term})`}
+          description={t.practice.deleteWordDesc}
+          confirmLabel={t.practice.deleteWordBtn}
+          destructive
+          onConfirm={async () => {
+            const removed = await deleteCurrentWord();
+            setConfirmDeleteWord(false);
+            if (removed) {
+              pushToast(`${t.practice.deleteWordToast}: "${removed.term}".`, 'info');
+            }
+          }}
+        />
       </div>
     );
   }

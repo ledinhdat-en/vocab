@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Globe, RefreshCw, Eye, Download, Share2, Search } from 'lucide-react';
+import { Globe, RefreshCw, Eye, Download, Share2, Search, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Input, Select, Textarea } from '@/components/ui/Input';
 import { Modal } from '@/components/ui/Dialog';
 import { EmptyState, ErrorState, LoadingState } from '@/components/common/States';
+import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { useAppStore } from '@/stores/app.store';
 import { useUIStore } from '@/stores/ui.store';
 import { getSupabaseClient } from '@/infrastructure/database/remote/supabase';
@@ -36,6 +37,7 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
   const [publishing, setPublishing] = useState(false);
   const [targetPackId, setTargetPackId] = useState<string>('__new__');
   const [absorbOthers, setAbsorbOthers] = useState(false);
+  const [deletingPack, setDeletingPack] = useState<CommunityPack | null>(null);
 
   const query = useQuery({
     queryKey: ['community_packs'],
@@ -221,6 +223,28 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
     }
   };
 
+  const handleDeletePack = async () => {
+    const client = getSupabaseClient();
+    if (!client || !user || !deletingPack) return;
+    try {
+      const repo = new RemoteVocabularyRepository(client);
+      const schemaMode = await repo.detectSchemaMode();
+      await repo.deleteCommunityPack({
+        packId: deletingPack.id,
+        userId: user.id,
+        schemaMode,
+      });
+      if (previewPack?.id === deletingPack.id) {
+        setPreviewPack(null);
+      }
+      setDeletingPack(null);
+      pushToast(t.vocabulary.unshareDoneToast, 'success');
+      void query.refetch();
+    } catch (err) {
+      pushToast(getErrorMessage(err, t.common.errorTitle), 'error');
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -300,6 +324,17 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
                   <Download className="w-3.5 h-3.5" />
                   {t.vocabulary.importCopy}
                 </Button>
+                {user && pack.owner_id === user.id ? (
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    aria-label={t.vocabulary.unshareBtn}
+                    title={t.vocabulary.unshareBtn}
+                    onClick={() => setDeletingPack(pack)}
+                  >
+                    <Trash2 className="w-3.5 h-3.5 text-text-secondary hover:text-danger" />
+                  </Button>
+                ) : null}
               </div>
             </div>
           ))}
@@ -332,14 +367,29 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
                 </div>
               ))}
             </div>
-            <div className="flex justify-end gap-2">
-              <Button variant="secondary" onClick={() => setPreviewPack(null)}>
-                Đóng
-              </Button>
-              <Button variant="primary" onClick={() => void handleImportPack(previewPack)}>
-                <Download className="w-3.5 h-3.5" />
-                Import bản sao vào kho cá nhân
-              </Button>
+            <div className="flex items-center justify-between gap-2">
+              {user && previewPack.owner_id === user.id ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="text-danger hover:text-danger"
+                  onClick={() => setDeletingPack(previewPack)}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {t.vocabulary.unshareBtn}
+                </Button>
+              ) : (
+                <span />
+              )}
+              <div className="flex justify-end gap-2">
+                <Button variant="secondary" onClick={() => setPreviewPack(null)}>
+                  {t.common.close}
+                </Button>
+                <Button variant="primary" onClick={() => void handleImportPack(previewPack)}>
+                  <Download className="w-3.5 h-3.5" />
+                  {t.vocabulary.importCopy}
+                </Button>
+              </div>
             </div>
           </div>
         ) : null}
@@ -452,6 +502,19 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
           </div>
         </div>
       </Modal>
+      <ConfirmDialog
+        open={Boolean(deletingPack)}
+        onOpenChange={(v) => {
+          if (!v) setDeletingPack(null);
+        }}
+        title={
+          deletingPack ? `${t.vocabulary.unshareTitle} (${deletingPack.title})` : t.vocabulary.unshareTitle
+        }
+        description={t.vocabulary.unshareDesc}
+        confirmLabel={t.vocabulary.unshareBtn}
+        destructive
+        onConfirm={handleDeletePack}
+      />
     </div>
   );
 }

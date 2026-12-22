@@ -229,6 +229,10 @@ export const TRANSLATIONS = {
       avgTime: 'TB / câu',
       newSession: 'Luyện phiên mới',
       backToPractice: 'Về trang Luyện tập',
+      deleteWordTitle: 'Xóa từ này khỏi kho?',
+      deleteWordDesc: 'Từ này sẽ bị xóa khỏi kho cá nhân và bỏ qua trong phần còn lại của phiên luyện tập.',
+      deleteWordBtn: 'Xóa từ',
+      deleteWordToast: 'Đã xóa khỏi kho từ',
     },
     vocabulary: {
       tabs: {
@@ -296,6 +300,10 @@ export const TRANSLATIONS = {
       shareUpdateBtn: 'Cập nhật bộ chia sẻ',
       shareUpdatedToast: 'Đã cập nhật "{title}": +{added} mới, {updated} làm mới, tổng {total} từ.',
       ownPackBadge: 'Của bạn',
+      unshareBtn: 'Gỡ chia sẻ',
+      unshareTitle: 'Xóa bộ từ chia sẻ này?',
+      unshareDesc: 'Chỉ gỡ bản chia sẻ khỏi thư viện Cộng đồng — toàn bộ từ vựng và tiến độ học trong Kho của tôi vẫn được giữ nguyên.',
+      unshareDoneToast: 'Đã gỡ bộ từ khỏi Cộng đồng.',
       selectToShare: 'Chọn từ chia sẻ',
       selectAll: 'Chọn tất cả',
       deselectAll: 'Bỏ chọn hết',
@@ -837,6 +845,10 @@ export const TRANSLATIONS = {
       avgTime: 'Avg / item',
       newSession: 'New session',
       backToPractice: 'Back to Practice',
+      deleteWordTitle: 'Delete this word from vocabulary?',
+      deleteWordDesc: 'This word will be removed from your vocabulary and skipped for the rest of this session.',
+      deleteWordBtn: 'Delete word',
+      deleteWordToast: 'Removed from vocabulary',
     },
     vocabulary: {
       tabs: {
@@ -904,6 +916,10 @@ export const TRANSLATIONS = {
       shareUpdateBtn: 'Update shared pack',
       shareUpdatedToast: 'Updated "{title}": +{added} new, {updated} refreshed, {total} words total.',
       ownPackBadge: 'Yours',
+      unshareBtn: 'Remove',
+      unshareTitle: 'Remove this shared pack?',
+      unshareDesc: 'Only removes the public pack from Community — your personal vocabulary and learning progress remain untouched.',
+      unshareDoneToast: 'Removed pack from Community.',
       selectToShare: 'Select words to share',
       selectAll: 'Select all',
       deselectAll: 'Deselect all',

@@ -824,6 +824,29 @@ export class RemoteVocabularyRepository {
     return { total: finalList.length, added, updated, removedPacks };
   }
 
+  async deleteCommunityPack(params: {
+    packId: string;
+    userId: string;
+    schemaMode: DetectedSchemaMode;
+  }): Promise<void> {
+    if (params.schemaMode === 'v2') {
+      const { error } = await this.client
+        .from('community_packs')
+        .delete()
+        .eq('id', params.packId)
+        .eq('owner_id', params.userId);
+      if (error) throw error;
+      return;
+    }
+
+    const { error } = await this.client
+      .from('vocabulary_sets')
+      .update({ is_public: false })
+      .eq('id', params.packId)
+      .eq('user_id', params.userId);
+    if (error) throw error;
+  }
+
   async publishCommunityPack(params: {
     userId: string;
     authorLabel: string;
