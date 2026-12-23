@@ -13,6 +13,7 @@ import { normalizeRawVocabularyItem } from '@/core/schemas/vocabulary.schema';
 import { isSchemaMissingError } from '@/core/utils/errors';
 import { normalizeAnswer } from '@/core/utils/normalize';
 import { uid } from '@/core/utils/id';
+import { findRedundantCombinedPackIds } from '@/core/services/CommunityGrouping';
 
 export type DetectedSchemaMode = 'v2' | 'legacy' | 'missing';
 
@@ -627,7 +628,14 @@ export class RemoteVocabularyRepository {
       .limit(100);
 
     if (!packsRes.error && Array.isArray(packsRes.data)) {
-      const packs = packsRes.data as Record<string, unknown>[];
+      const allPacks = packsRes.data as Record<string, unknown>[];
+      const redundantIds = findRedundantCombinedPackIds(
+        allPacks.map((p) => ({
+          id: String(p.id),
+          author_label: typeof p.author_label === 'string' ? p.author_label : undefined,
+        }))
+      );
+      const packs = allPacks.filter((p) => !redundantIds.has(String(p.id)));
       const itemsByPack = new Map<string, CommunityPackItemSnapshot[]>();
       const pageSize = 1000;
       const concurrency = 6;

@@ -1,6 +1,18 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Globe, RefreshCw, Eye, Download, Share2, Search, Trash2 } from 'lucide-react';
+import {
+  Globe,
+  RefreshCw,
+  Eye,
+  Download,
+  Share2,
+  Search,
+  Trash2,
+  FolderOpen,
+  ChevronDown,
+  Check,
+  Layers,
+} from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Input, Select, Textarea } from '@/components/ui/Input';
@@ -11,14 +23,67 @@ import { useAppStore } from '@/stores/app.store';
 import { useUIStore } from '@/stores/ui.store';
 import { getSupabaseClient } from '@/infrastructure/database/remote/supabase';
 import { RemoteVocabularyRepository } from '@/infrastructure/database/remote/repositories';
-import type { CommunityPack } from '@/core/domain/collection';
-import { createManualVocabularyItem, detectDuplicates } from '@/core/services/VocabularyService';
+import type { CommunityPack, CommunityPackItemSnapshot } from '@/core/domain/collection';
+import { createManualVocabularyItem } from '@/core/services/VocabularyService';
+import {
+  buildExistingTermIndex,
+  countOwnedSnapshots,
+  filterNewSnapshots,
+  groupCommunityPacks,
+  type CommunitySeries,
+} from '@/core/services/CommunityGrouping';
 import { getErrorMessage } from '@/core/utils/errors';
-import { normalizeAnswer } from '@/core/utils/normalize';
+import { normalizeAnswer, normalizeVietnamese } from '@/core/utils/normalize';
 import { useI18n } from '@/core/i18n/useI18n';
 
 const fill = (tpl: string, vars: Record<string, string | number>) =>
   tpl.replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? ''));
+
+function buildWordFromSnapshot(snap: CommunityPackItemSnapshot, sourceTitle: string) {
+  return createManualVocabularyItem({
+    term: snap.term,
+    meaningsVi: snap.meanings_vi,
+    pos: snap.pos,
+    expressionType: snap.expression_type,
+    ipa: snap.ipa,
+    definitionEn: snap.definition_en,
+    senseLabel: snap.sense_label || undefined,
+    usageNote: snap.usage_note || undefined,
+    acceptedAnswers: snap.accepted_answers,
+    collocations: snap.collocations,
+    synonyms: snap.synonyms,
+    antonyms: snap.antonyms,
+    examples: snap.examples,
+    tags: snap.tags,
+    difficulty: snap.difficulty,
+    sourceTitle,
+    sourceType: 'community',
+    aiGenerated: false,
+    aiMeta: { generated_by: 'community', review_status: 'unreviewed' },
+  });
+}
+
+function SnapshotWordRow({ item }: { item: CommunityPackItemSnapshot }) {
+  return (
+    <div className="px-3.5 py-2.5 flex items-start justify-between gap-2 text-xs">
+      <div className="min-w-0">
+        <div className="font-semibold text-sm text-text-primary break-words">
+          {item.term}{' '}
+          {item.ipa ? (
+            <span className="font-mono text-xs font-normal text-text-secondary">{item.ipa}</span>
+          ) : null}
+        </div>
+        <div className="text-text-secondary mt-0.5">{item.meanings_vi.join(', ')}</div>
+        {item.usage_note ? (
+          <div className="text-[11px] text-primary/90 mt-1">{item.usage_note}</div>
+        ) : null}
+      </div>
+      <Badge tone="neutral" className="shrink-0">
+        {item.pos || item.item_type}
+      </Badge>
+    </div>
+  );
+}
 
 export function CommunityTab({ onImported }: { onImported: () => void }) {
   const user = useAppStore((s) => s.user);
@@ -26,10 +91,15 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
   const getUsername = useAppStore((s) => s.getUsername);
   const saveBatchItems = useAppStore((s) => s.saveBatchItems);
   const pushToast = useUIStore((s) => s.pushToast);
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
 
   const [search, setSearch] = useState('');
   const [previewPack, setPreviewPack] = useState<CommunityPack | null>(null);
+  const [activeSeriesId, setActiveSeriesId] = useState<string | null>(null);
+  const [seriesSearch, setSeriesSearch] = useState('');
+  const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set());
+  const [importingKey, setImportingKey] = useState<string | null>(null);
+
   const [publishOpen, setPublishOpen] = useState(false);
   const [pubTitle, setPubTitle] = useState('');
   const [pubDesc, setPubDesc] = useState('');
@@ -51,17 +121,94 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
     retry: 1,
   });
 
-  const filteredPacks = useMemo(() => {
+  const existingIndex = useMemo(() => buildExistingTermIndex(items), [items]);
+
+  const catalog = useMemo(
+    () => groupCommunityPacks(query.data || [], lang),
+    [query.data, lang]
+  );
+
+  const filteredCatalog = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list = query.data || [];
-    if (!q) return list;
-    return list.filter(
-      (p) =>
-        p.title.toLowerCase().includes(q) ||
-        p.description.toLowerCase().includes(q) ||
-        p.author_label.toLowerCase().includes(q)
-    );
-  }, [query.data, search]);
+    const qVi = normalizeVietnamese(search);
+    if (!q) return catalog;
+    return catalog.filter((entry) => {
+      const matchesText = (text: string) =>
+        text.toLowerCase().includes(q) || (qVi.length > 0 && normalizeVietnamese(text).includes(qVi));
+
+      if (entry.kind === 'series') {
+        return (
+          matchesText(entry.title) ||
+          matchesText(entry.description) ||
+          matchesText(entry.author_label) ||
+          entry.sections.some((sec) => matchesText(sec.title) || matchesText(sec.description))
+        );
+      }
+      return (
+        matchesText(entry.pack.title) ||
+        matchesText(entry.pack.description) ||
+        matchesText(entry.pack.author_label)
+      );
+    });
+  }, [catalog, search]);
+
+  const activeSeries: CommunitySeries | null = useMemo(() => {
+    if (!activeSeriesId) return null;
+    const found = catalog.find((e) => e.kind === 'series' && e.id === activeSeriesId);
+    return found && found.kind === 'series' ? found : null;
+  }, [catalog, activeSeriesId]);
+
+  const activeSeriesStats = useMemo(
+    () => (activeSeries ? countOwnedSnapshots(activeSeries.allItems, existingIndex) : null),
+    [activeSeries, existingIndex]
+  );
+
+  const visibleSeriesSections = useMemo(() => {
+    if (!activeSeries) return [];
+    const q = seriesSearch.trim().toLowerCase();
+    const qVi = normalizeVietnamese(seriesSearch);
+
+    return activeSeries.sections
+      .map((section, idx) => {
+        const stats = countOwnedSnapshots(section.items, existingIndex);
+        if (!q) {
+          return {
+            section,
+            indexLabel: String(idx + 1).padStart(2, '0'),
+            stats,
+            displayItems: section.items,
+            matchedWordCount: 0,
+            hasQuery: false,
+          };
+        }
+
+        const titleMatch =
+          section.title.toLowerCase().includes(q) ||
+          section.description.toLowerCase().includes(q) ||
+          (qVi.length > 0 &&
+            (normalizeVietnamese(section.title).includes(qVi) ||
+              normalizeVietnamese(section.description).includes(qVi)));
+
+        const wordMatches = section.items.filter((it) => {
+          if (it.term.toLowerCase().includes(q)) return true;
+          if (it.pos.toLowerCase().includes(q)) return true;
+          return it.meanings_vi.some(
+            (m) => m.toLowerCase().includes(q) || (qVi.length > 0 && normalizeVietnamese(m).includes(qVi))
+          );
+        });
+
+        if (!titleMatch && wordMatches.length === 0) return null;
+        return {
+          section,
+          indexLabel: String(idx + 1).padStart(2, '0'),
+          stats,
+          displayItems: wordMatches.length > 0 ? wordMatches : section.items,
+          matchedWordCount: wordMatches.length,
+          hasQuery: true,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+  }, [activeSeries, seriesSearch, existingIndex]);
 
   // Personal packs owned by the signed-in user (exclude curated LexiFlow library packs from auto-merge!)
   const myPacks = useMemo(
@@ -94,48 +241,52 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
     return { added, updated, total: keys.size + added };
   }, [targetPackId, myPacks, otherMyPacks, absorbOthers, items, selectedIds]);
 
-  const handleImportPack = async (pack: CommunityPack) => {
-    const fresh = [];
-    let skipped = 0;
-    for (const snap of pack.items) {
-      const dupes = detectDuplicates(snap.term, snap.pos, items);
-      if (dupes.length > 0) {
-        skipped += 1;
-        continue;
-      }
-      fresh.push(
-        createManualVocabularyItem({
-          term: snap.term,
-          meaningsVi: snap.meanings_vi,
-          pos: snap.pos,
-          expressionType: snap.expression_type,
-          ipa: snap.ipa,
-          definitionEn: snap.definition_en,
-          senseLabel: snap.sense_label || undefined,
-          usageNote: snap.usage_note || undefined,
-          acceptedAnswers: snap.accepted_answers,
-          collocations: snap.collocations,
-          synonyms: snap.synonyms,
-          antonyms: snap.antonyms,
-          examples: snap.examples,
-          tags: snap.tags,
-          difficulty: snap.difficulty,
-          sourceTitle: pack.title,
-          sourceType: 'community',
-          aiGenerated: false,
-          aiMeta: { generated_by: 'community', review_status: 'unreviewed' },
-        })
-      );
-    }
-
+  const importSnapshots = async (params: {
+    key: string;
+    title: string;
+    snapshots: CommunityPackItemSnapshot[];
+    closeAfter?: boolean;
+  }) => {
+    if (importingKey) return;
+    const { fresh, skipped } = filterNewSnapshots(params.snapshots, existingIndex);
     if (fresh.length === 0) {
-      pushToast('Tất cả từ trong bộ này đã có sẵn trong kho của bạn.', 'info');
+      pushToast(t.vocabulary.importAllOwnedToast, 'info');
       return;
     }
-    await saveBatchItems(fresh, null, pack.title);
-    pushToast(`Đã nhập bản sao +${fresh.length} từ mới (bỏ qua ${skipped} từ trùng).`, 'success');
-    setPreviewPack(null);
-    onImported();
+
+    setImportingKey(params.key);
+    try {
+      const created = fresh.map((snap) => buildWordFromSnapshot(snap, params.title));
+      await saveBatchItems(created, null, params.title);
+      pushToast(
+        fill(t.vocabulary.importResultToast, { added: created.length, skipped }),
+        'success'
+      );
+      if (params.closeAfter) {
+        setPreviewPack(null);
+        setActiveSeriesId(null);
+        onImported();
+      }
+    } catch (err) {
+      pushToast(getErrorMessage(err, t.common.errorTitle), 'error');
+    } finally {
+      setImportingKey(null);
+    }
+  };
+
+  const openSeries = (series: CommunitySeries) => {
+    setActiveSeriesId(series.id);
+    setSeriesSearch('');
+    setExpandedSections(new Set());
+  };
+
+  const toggleSection = (sectionId: string) => {
+    setExpandedSections((prev) => {
+      const next = new Set(prev);
+      if (next.has(sectionId)) next.delete(sectionId);
+      else next.add(sectionId);
+      return next;
+    });
   };
 
   const openPublish = () => {
@@ -281,7 +432,7 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
           message={getErrorMessage(query.error)}
           onRetry={() => void query.refetch()}
         />
-      ) : filteredPacks.length === 0 ? (
+      ) : filteredCatalog.length === 0 ? (
         <EmptyState
           icon={<Globe className="w-5 h-5" />}
           title={t.vocabulary.communityEmptyTitle}
@@ -289,93 +440,444 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filteredPacks.map((pack) => (
-            <div
-              key={pack.id}
-              className="bg-surface border border-border rounded-card p-5 flex flex-col justify-between gap-4"
-            >
-              <div className="space-y-2">
-                <div className="flex items-start justify-between gap-2">
-                  <h3 className="text-sm font-semibold">{pack.title}</h3>
-                  <div className="flex items-center gap-1 shrink-0">
-                    {user && pack.owner_id === user.id && pack.author_label !== 'LexiFlow' ? (
-                      <Badge tone="success">{t.vocabulary.ownPackBadge}</Badge>
+          {filteredCatalog.map((entry) => {
+            if (entry.kind === 'series') {
+              const stats = countOwnedSnapshots(entry.allItems, existingIndex);
+              const allOwned = stats.total > 0 && stats.fresh === 0;
+              const isImporting = importingKey === entry.id;
+
+              return (
+                <div
+                  key={entry.id}
+                  className="bg-surface border border-border rounded-card p-5 flex flex-col justify-between gap-4 hover:border-primary/40 transition-ui"
+                >
+                  <button
+                    type="button"
+                    onClick={() => openSeries(entry)}
+                    className="text-left space-y-2.5 flex-1 cursor-pointer focus:outline-none"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2 min-w-0">
+                        <span className="mt-0.5 p-1.5 rounded-[8px] bg-primary-soft text-primary shrink-0">
+                          <Layers className="w-4 h-4" />
+                        </span>
+                        <h3 className="text-sm font-semibold leading-snug text-text-primary">
+                          {entry.title}
+                        </h3>
+                      </div>
+                      <Badge tone="primary" className="shrink-0">
+                        {stats.total} {t.common.words}
+                      </Badge>
+                    </div>
+                    {entry.description ? (
+                      <p className="text-xs text-text-secondary line-clamp-2 leading-relaxed">
+                        {entry.description}
+                      </p>
                     ) : null}
-                    <Badge tone="primary">{pack.items.length} từ</Badge>
+                    <div className="flex items-center flex-wrap gap-1.5 text-[11px] text-text-secondary">
+                      <span>{entry.source}</span>
+                      <span aria-hidden="true">·</span>
+                      <Badge tone="neutral">
+                        {fill(t.vocabulary.seriesBadge, { n: entry.sections.length })}
+                      </Badge>
+                      {allOwned ? (
+                        <Badge tone="success">
+                          <Check className="w-3 h-3" />
+                          {t.vocabulary.importedAllBadge}
+                        </Badge>
+                      ) : stats.owned > 0 ? (
+                        <Badge tone="success">
+                          {fill(t.vocabulary.ownedCountBadge, {
+                            owned: stats.owned,
+                            total: stats.total,
+                          })}
+                        </Badge>
+                      ) : null}
+                    </div>
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {entry.sections.slice(0, 3).map((sec) => (
+                        <span
+                          key={sec.id}
+                          className="px-2 py-0.5 rounded bg-surface-secondary text-[11px] text-text-secondary max-w-full truncate"
+                        >
+                          {sec.title}
+                        </span>
+                      ))}
+                      {entry.sections.length > 3 ? (
+                        <span className="px-1.5 py-0.5 text-[11px] text-text-secondary">
+                          +{entry.sections.length - 3}
+                        </span>
+                      ) : null}
+                    </div>
+                  </button>
+                  <div className="flex gap-2 pt-3 border-t border-border">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="flex-1"
+                      onClick={() => openSeries(entry)}
+                    >
+                      <FolderOpen className="w-3.5 h-3.5" />
+                      {t.vocabulary.viewSections}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      className="flex-1"
+                      disabled={allOwned || Boolean(importingKey)}
+                      onClick={() =>
+                        void importSnapshots({
+                          key: entry.id,
+                          title: entry.title,
+                          snapshots: entry.allItems,
+                          closeAfter: true,
+                        })
+                      }
+                    >
+                      {allOwned ? (
+                        <Check className="w-3.5 h-3.5" />
+                      ) : (
+                        <Download className="w-3.5 h-3.5" />
+                      )}
+                      {isImporting
+                        ? t.vocabulary.importingProgress
+                        : allOwned
+                          ? t.vocabulary.importedAllBadge
+                          : t.vocabulary.importAll}
+                    </Button>
                   </div>
                 </div>
-                {pack.description ? (
-                  <p className="text-xs text-text-secondary line-clamp-2">{pack.description}</p>
-                ) : null}
-                <div className="text-[11px] text-text-secondary">{pack.source}</div>
-                <div className="flex flex-wrap gap-1 pt-1">
-                  {pack.items.slice(0, 4).map((it, i) => (
-                    <span key={i} className="px-2 py-0.5 rounded bg-surface-secondary text-[11px]">
-                      {it.term}
-                    </span>
-                  ))}
-                  {pack.items.length > 4 ? (
-                    <span className="text-[11px] text-text-secondary">+{pack.items.length - 4}</span>
+              );
+            }
+
+            const pack = entry.pack;
+            const stats = countOwnedSnapshots(pack.items, existingIndex);
+            const allOwned = stats.total > 0 && stats.fresh === 0;
+            const isImporting = importingKey === pack.id;
+            const isOwnedByUser =
+              Boolean(user) && pack.owner_id === user?.id && pack.author_label !== 'LexiFlow';
+
+            return (
+              <div
+                key={pack.id}
+                className="bg-surface border border-border rounded-card p-5 flex flex-col justify-between gap-4"
+              >
+                <div className="space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <h3 className="text-sm font-semibold">{pack.title}</h3>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {isOwnedByUser ? (
+                        <Badge tone="success">{t.vocabulary.ownPackBadge}</Badge>
+                      ) : null}
+                      <Badge tone="primary">
+                        {pack.items.length} {t.common.words}
+                      </Badge>
+                    </div>
+                  </div>
+                  {pack.description ? (
+                    <p className="text-xs text-text-secondary line-clamp-2">{pack.description}</p>
+                  ) : null}
+                  <div className="flex items-center flex-wrap gap-1.5 text-[11px] text-text-secondary">
+                    <span>{pack.source}</span>
+                    {allOwned ? (
+                      <Badge tone="success">
+                        <Check className="w-3 h-3" />
+                        {t.vocabulary.importedAllBadge}
+                      </Badge>
+                    ) : stats.owned > 0 ? (
+                      <Badge tone="success">
+                        {fill(t.vocabulary.ownedCountBadge, {
+                          owned: stats.owned,
+                          total: stats.total,
+                        })}
+                      </Badge>
+                    ) : null}
+                  </div>
+                  <div className="flex flex-wrap gap-1 pt-1">
+                    {pack.items.slice(0, 4).map((it, i) => (
+                      <span key={i} className="px-2 py-0.5 rounded bg-surface-secondary text-[11px]">
+                        {it.term}
+                      </span>
+                    ))}
+                    {pack.items.length > 4 ? (
+                      <span className="text-[11px] text-text-secondary">+{pack.items.length - 4}</span>
+                    ) : null}
+                  </div>
+                </div>
+                <div className="flex gap-2 pt-3 border-t border-border">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="flex-1"
+                    onClick={() => setPreviewPack(pack)}
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    {t.common.preview}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    className="flex-1"
+                    disabled={allOwned || Boolean(importingKey)}
+                    onClick={() =>
+                      void importSnapshots({
+                        key: pack.id,
+                        title: pack.title,
+                        snapshots: pack.items,
+                        closeAfter: true,
+                      })
+                    }
+                  >
+                    {allOwned ? (
+                      <Check className="w-3.5 h-3.5" />
+                    ) : (
+                      <Download className="w-3.5 h-3.5" />
+                    )}
+                    {isImporting
+                      ? t.vocabulary.importingProgress
+                      : allOwned
+                        ? t.vocabulary.importedAllBadge
+                        : t.vocabulary.importCopy}
+                  </Button>
+                  {isOwnedByUser ? (
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      aria-label={t.vocabulary.unshareBtn}
+                      title={t.vocabulary.unshareBtn}
+                      onClick={() => setDeletingPack(pack)}
+                    >
+                      <Trash2 className="w-3.5 h-3.5 text-text-secondary hover:text-danger" />
+                    </Button>
                   ) : null}
                 </div>
               </div>
-              <div className="flex gap-2 pt-3 border-t border-border">
-                <Button size="sm" variant="secondary" className="flex-1" onClick={() => setPreviewPack(pack)}>
-                  <Eye className="w-3.5 h-3.5" />
-                  {t.common.preview}
-                </Button>
-                <Button size="sm" variant="primary" className="flex-1" onClick={() => void handleImportPack(pack)}>
-                  <Download className="w-3.5 h-3.5" />
-                  {t.vocabulary.importCopy}
-                </Button>
-                {user && pack.owner_id === user.id ? (
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    aria-label={t.vocabulary.unshareBtn}
-                    title={t.vocabulary.unshareBtn}
-                    onClick={() => setDeletingPack(pack)}
-                  >
-                    <Trash2 className="w-3.5 h-3.5 text-text-secondary hover:text-danger" />
-                  </Button>
-                ) : null}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
-      {/* Preview pack modal */}
+      {/* Consolidated series explorer modal */}
+      <Modal
+        open={Boolean(activeSeries)}
+        onOpenChange={(v) => {
+          if (!v) setActiveSeriesId(null);
+        }}
+        title={activeSeries?.title || ''}
+        description={
+          activeSeries && activeSeriesStats
+            ? `${fill(t.vocabulary.seriesBadge, { n: activeSeries.sections.length })} · ${activeSeriesStats.total} ${t.common.words} · ${activeSeries.source}`
+            : ''
+        }
+        maxWidth="max-w-3xl"
+      >
+        {activeSeries && activeSeriesStats ? (
+          <div className="p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="w-4 h-4 text-text-secondary absolute left-3 top-1/2 -translate-y-1/2" />
+                <Input
+                  value={seriesSearch}
+                  onChange={(e) => setSeriesSearch(e.target.value)}
+                  placeholder={t.vocabulary.searchInSeries}
+                  className="pl-9"
+                />
+              </div>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={activeSeriesStats.fresh === 0 || Boolean(importingKey)}
+                onClick={() =>
+                  void importSnapshots({
+                    key: activeSeries.id,
+                    title: activeSeries.title,
+                    snapshots: activeSeries.allItems,
+                    closeAfter: true,
+                  })
+                }
+              >
+                {activeSeriesStats.fresh === 0 ? (
+                  <Check className="w-3.5 h-3.5" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                {importingKey === activeSeries.id
+                  ? t.vocabulary.importingProgress
+                  : activeSeriesStats.fresh === 0
+                    ? t.vocabulary.importedAllBadge
+                    : fill(t.vocabulary.importAllCount, { n: activeSeriesStats.fresh })}
+              </Button>
+            </div>
+
+            {visibleSeriesSections.length === 0 ? (
+              <div className="py-10 text-center text-sm text-text-secondary border border-dashed border-border rounded-[12px]">
+                {t.vocabulary.noMatchingSections}
+              </div>
+            ) : (
+              <div className="border border-border rounded-[12px] divide-y divide-border overflow-hidden">
+                {visibleSeriesSections.map(
+                  ({ section, indexLabel, stats, displayItems, matchedWordCount, hasQuery }) => {
+                    const autoExpand =
+                      hasQuery && matchedWordCount > 0 && visibleSeriesSections.length <= 3;
+                    const isExpanded = expandedSections.has(section.id) || autoExpand;
+                    const sectionAllOwned = stats.total > 0 && stats.fresh === 0;
+                    const isSectionImporting = importingKey === section.id;
+
+                    return (
+                      <div key={section.id} className="bg-surface">
+                        <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-3.5 py-3 hover:bg-surface-secondary/45 transition-ui">
+                          <button
+                            type="button"
+                            onClick={() => toggleSection(section.id)}
+                            className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer focus:outline-none"
+                            aria-expanded={isExpanded}
+                          >
+                            <span className="w-7 h-7 rounded-[8px] bg-surface-secondary text-text-secondary text-[11px] font-mono font-semibold flex items-center justify-center shrink-0">
+                              {indexLabel}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="text-sm font-medium text-text-primary leading-snug">
+                                {section.title}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[11px] text-text-secondary">
+                                <span>
+                                  {stats.total} {t.common.words}
+                                </span>
+                                {sectionAllOwned ? (
+                                  <Badge tone="success" className="py-0 px-1.5 text-[10px]">
+                                    <Check className="w-2.5 h-2.5" />
+                                    {t.vocabulary.importedAllBadge}
+                                  </Badge>
+                                ) : stats.owned > 0 ? (
+                                  <span className="text-success font-medium">
+                                    · {fill(t.vocabulary.ownedCountBadge, { owned: stats.owned, total: stats.total })}
+                                  </span>
+                                ) : null}
+                                {hasQuery && matchedWordCount > 0 ? (
+                                  <Badge tone="primary" className="py-0 px-1.5 text-[10px]">
+                                    {fill(t.vocabulary.matchedWordsBadge, { n: matchedWordCount })}
+                                  </Badge>
+                                ) : null}
+                              </div>
+                            </div>
+                          </button>
+                          <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+                            <Button
+                              size="sm"
+                              variant={sectionAllOwned ? 'ghost' : 'secondary'}
+                              disabled={sectionAllOwned || Boolean(importingKey)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void importSnapshots({
+                                  key: section.id,
+                                  title: section.title,
+                                  snapshots: section.items,
+                                  closeAfter: false,
+                                });
+                              }}
+                            >
+                              {sectionAllOwned ? (
+                                <Check className="w-3.5 h-3.5 text-success" />
+                              ) : (
+                                <Download className="w-3.5 h-3.5" />
+                              )}
+                              {isSectionImporting
+                                ? t.vocabulary.importingProgress
+                                : sectionAllOwned
+                                  ? t.vocabulary.importedAllBadge
+                                  : t.vocabulary.importSection}
+                            </Button>
+                            <button
+                              type="button"
+                              onClick={() => toggleSection(section.id)}
+                              aria-label={section.title}
+                              className="p-1.5 rounded-[8px] text-text-secondary hover:text-text-primary hover:bg-surface-secondary transition-ui"
+                            >
+                              <ChevronDown
+                                className={`w-4 h-4 transition-transform duration-150 ${
+                                  isExpanded ? 'rotate-180' : ''
+                                }`}
+                              />
+                            </button>
+                          </div>
+                        </div>
+
+                        {isExpanded ? (
+                          <div className="border-t border-border bg-surface-secondary/30 max-h-[40vh] overflow-y-auto divide-y divide-border/80 animate-fade-in">
+                            {displayItems.map((it, i) => (
+                              <SnapshotWordRow key={`${section.id}-${it.term}-${i}`} item={it} />
+                            ))}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  }
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <span className="text-xs text-text-secondary">
+                {activeSeriesStats.fresh > 0
+                  ? fill(t.vocabulary.remainingNewWords, { n: activeSeriesStats.fresh })
+                  : t.vocabulary.allWordsOwned}
+              </span>
+              <div className="flex items-center gap-2 ml-auto">
+                <Button variant="secondary" onClick={() => setActiveSeriesId(null)}>
+                  {t.common.close}
+                </Button>
+                <Button
+                  variant="primary"
+                  disabled={activeSeriesStats.fresh === 0 || Boolean(importingKey)}
+                  onClick={() =>
+                    void importSnapshots({
+                      key: activeSeries.id,
+                      title: activeSeries.title,
+                      snapshots: activeSeries.allItems,
+                      closeAfter: true,
+                    })
+                  }
+                >
+                  {activeSeriesStats.fresh === 0 ? (
+                    <Check className="w-3.5 h-3.5" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
+                  {importingKey === activeSeries.id
+                    ? t.vocabulary.importingProgress
+                    : activeSeriesStats.fresh === 0
+                      ? t.vocabulary.importedAllBadge
+                      : t.vocabulary.importAll}
+                </Button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+
+      {/* Preview standalone pack modal */}
       <Modal
         open={Boolean(previewPack)}
         onOpenChange={(v) => {
           if (!v) setPreviewPack(null);
         }}
         title={previewPack?.title || ''}
-        description={previewPack ? `${previewPack.items.length} từ · ${previewPack.source}` : ''}
+        description={
+          previewPack ? `${previewPack.items.length} ${t.common.words} · ${previewPack.source}` : ''
+        }
         maxWidth="max-w-2xl"
       >
         {previewPack ? (
           <div className="p-5 space-y-4">
             <div className="max-h-[50vh] overflow-y-auto divide-y divide-border border border-border rounded-[10px]">
               {previewPack.items.map((it, i) => (
-                <div key={i} className="p-3 flex items-start justify-between gap-2 text-xs">
-                  <div>
-                    <div className="font-semibold text-sm text-text-primary">
-                      {it.term}{' '}
-                      <span className="font-mono text-xs font-normal text-text-secondary">{it.ipa}</span>
-                    </div>
-                    <div className="text-text-secondary mt-0.5">{it.meanings_vi.join(', ')}</div>
-                    {it.usage_note ? (
-                      <div className="text-[11px] text-primary/90 mt-1">{it.usage_note}</div>
-                    ) : null}
-                  </div>
-                  <Badge tone="neutral">{it.pos || it.item_type}</Badge>
-                </div>
+                <SnapshotWordRow key={`${previewPack.id}-${it.term}-${i}`} item={it} />
               ))}
             </div>
             <div className="flex items-center justify-between gap-2">
-              {user && previewPack.owner_id === user.id ? (
+              {user &&
+              previewPack.owner_id === user.id &&
+              previewPack.author_label !== 'LexiFlow' ? (
                 <Button
                   size="sm"
                   variant="ghost"
@@ -392,7 +894,18 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
                 <Button variant="secondary" onClick={() => setPreviewPack(null)}>
                   {t.common.close}
                 </Button>
-                <Button variant="primary" onClick={() => void handleImportPack(previewPack)}>
+                <Button
+                  variant="primary"
+                  disabled={Boolean(importingKey)}
+                  onClick={() =>
+                    void importSnapshots({
+                      key: previewPack.id,
+                      title: previewPack.title,
+                      snapshots: previewPack.items,
+                      closeAfter: true,
+                    })
+                  }
+                >
                   <Download className="w-3.5 h-3.5" />
                   {t.vocabulary.importCopy}
                 </Button>
@@ -413,7 +926,9 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
           {myPacks.length > 0 ? (
             <div className="space-y-2">
               <label className="block space-y-1">
-                <span className="text-xs font-medium text-text-secondary">{t.vocabulary.shareTargetLabel}</span>
+                <span className="text-xs font-medium text-text-secondary">
+                  {t.vocabulary.shareTargetLabel}
+                </span>
                 <Select value={targetPackId} onChange={(e) => changeTarget(e.target.value)}>
                   {myPacks.map((p) => (
                     <option key={p.id} value={p.id}>
@@ -441,7 +956,11 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
               ) : null}
             </div>
           ) : null}
-          <Input value={pubTitle} onChange={(e) => setPubTitle(e.target.value)} placeholder="Tên bộ từ chia sẻ" />
+          <Input
+            value={pubTitle}
+            onChange={(e) => setPubTitle(e.target.value)}
+            placeholder="Tên bộ từ chia sẻ"
+          />
           <Textarea
             rows={2}
             value={pubDesc}
@@ -464,7 +983,9 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
                 }}
                 className="font-medium text-primary hover:underline"
               >
-                {selectedIds.size === items.length ? t.vocabulary.deselectAll : t.vocabulary.selectAll}
+                {selectedIds.size === items.length
+                  ? t.vocabulary.deselectAll
+                  : t.vocabulary.selectAll}
               </button>
             </div>
             <div className="max-h-56 overflow-y-auto border border-border rounded-[10px] divide-y divide-border">
@@ -509,13 +1030,16 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
           </div>
         </div>
       </Modal>
+
       <ConfirmDialog
         open={Boolean(deletingPack)}
         onOpenChange={(v) => {
           if (!v) setDeletingPack(null);
         }}
         title={
-          deletingPack ? `${t.vocabulary.unshareTitle} (${deletingPack.title})` : t.vocabulary.unshareTitle
+          deletingPack
+            ? `${t.vocabulary.unshareTitle} (${deletingPack.title})`
+            : t.vocabulary.unshareTitle
         }
         description={t.vocabulary.unshareDesc}
         confirmLabel={t.vocabulary.unshareBtn}
