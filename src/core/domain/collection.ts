@@ -1,3 +1,5 @@
+import type { ExpressionType } from './vocabulary';
+
 export type CollectionVisibility = 'private' | 'public' | 'unlisted';
 
 export interface VocabularySet {
@@ -23,10 +25,13 @@ export interface VocabularySetItem {
 export interface CommunityPackItemSnapshot {
   term: string;
   item_type: 'word' | 'phrase' | 'structure';
+  expression_type?: ExpressionType;
   pos: string;
   ipa: string;
   meanings_vi: string[];
   definition_en: string;
+  sense_label?: string | null;
+  usage_note?: string | null;
   accepted_answers: string[];
   synonyms: string[];
   antonyms: string[];

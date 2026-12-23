@@ -151,10 +151,13 @@ export function toSnapshot(item: VocabularyItem): CommunityPackItemSnapshot {
   return {
     term: item.term,
     item_type: item.item_type,
+    ...(item.expression_type ? { expression_type: item.expression_type } : {}),
     pos: item.pos,
     ipa: item.ipa,
     meanings_vi: [...item.meanings_vi],
     definition_en: item.definition_en,
+    ...(item.sense_label ? { sense_label: item.sense_label } : {}),
+    ...(item.usage_note ? { usage_note: item.usage_note } : {}),
     accepted_answers: [...item.accepted_answers],
     synonyms: [...item.synonyms],
     antonyms: [...item.antonyms],

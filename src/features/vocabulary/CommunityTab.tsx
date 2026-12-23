@@ -63,11 +63,11 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
     );
   }, [query.data, search]);
 
-  // Packs owned by the signed-in user (largest first) — sharing defaults to updating these
+  // Personal packs owned by the signed-in user (exclude curated LexiFlow library packs from auto-merge!)
   const myPacks = useMemo(
     () =>
       (query.data || [])
-        .filter((p) => user && p.owner_id === user.id)
+        .filter((p) => user && p.owner_id === user.id && p.author_label !== 'LexiFlow')
         .sort((a, b) => b.items.length - a.items.length),
     [query.data, user]
   );
@@ -108,8 +108,12 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
           term: snap.term,
           meaningsVi: snap.meanings_vi,
           pos: snap.pos,
+          expressionType: snap.expression_type,
           ipa: snap.ipa,
           definitionEn: snap.definition_en,
+          senseLabel: snap.sense_label || undefined,
+          usageNote: snap.usage_note || undefined,
+          acceptedAnswers: snap.accepted_answers,
           collocations: snap.collocations,
           synonyms: snap.synonyms,
           antonyms: snap.antonyms,
@@ -294,7 +298,7 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
                 <div className="flex items-start justify-between gap-2">
                   <h3 className="text-sm font-semibold">{pack.title}</h3>
                   <div className="flex items-center gap-1 shrink-0">
-                    {user && pack.owner_id === user.id ? (
+                    {user && pack.owner_id === user.id && pack.author_label !== 'LexiFlow' ? (
                       <Badge tone="success">{t.vocabulary.ownPackBadge}</Badge>
                     ) : null}
                     <Badge tone="primary">{pack.items.length} từ</Badge>
@@ -362,6 +366,9 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
                       <span className="font-mono text-xs font-normal text-text-secondary">{it.ipa}</span>
                     </div>
                     <div className="text-text-secondary mt-0.5">{it.meanings_vi.join(', ')}</div>
+                    {it.usage_note ? (
+                      <div className="text-[11px] text-primary/90 mt-1">{it.usage_note}</div>
+                    ) : null}
                   </div>
                   <Badge tone="neutral">{it.pos || it.item_type}</Badge>
                 </div>
