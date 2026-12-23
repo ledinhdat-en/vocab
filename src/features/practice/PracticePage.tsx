@@ -578,8 +578,20 @@ export function PracticePage() {
                   </span>
                 </div>
                 {currentQuestion.item.examples[0]?.en ? (
-                  <p className="text-xs italic text-text-secondary">
-                    &ldquo;{currentQuestion.item.examples[0].en}&rdquo;
+                  <div className="space-y-0.5 pt-0.5">
+                    <p className="text-xs italic text-text-secondary">
+                      &ldquo;{currentQuestion.item.examples[0].en}&rdquo;
+                    </p>
+                    {currentQuestion.item.examples[0].vi ? (
+                      <p className="text-xs text-text-secondary/90">
+                        → {currentQuestion.item.examples[0].vi}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
+                {currentQuestion.item.usage_note ? (
+                  <p className="text-[11px] text-primary/90 pt-0.5">
+                    {currentQuestion.item.usage_note}
                   </p>
                 ) : null}
               </div>
