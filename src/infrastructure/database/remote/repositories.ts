@@ -616,43 +616,68 @@ export class RemoteVocabularyRepository {
   }
 
   async fetchCommunityPacks(): Promise<CommunityPack[]> {
-    // Prefer v2 immutable snapshot table `community_packs`
-    const v2Res = await this.client
+    // Prefer v2 immutable snapshot table `community_packs`.
+    // Fetch pack metadata first and items per pack in bounded parallel batches so
+    // PostgREST's global max_rows (1000) can never silently truncate the library.
+    const packsRes = await this.client
       .from('community_packs')
-      .select('id, owner_id, title, description, author_label, status, published_at, created_at, updated_at, community_pack_items(position, item_data)')
+      .select('id, owner_id, title, description, author_label, status, published_at, created_at, updated_at')
       .eq('status', 'published')
       .order('published_at', { ascending: false })
-      .limit(40);
+      .limit(100);
 
-    if (!v2Res.error && Array.isArray(v2Res.data)) {
-      return v2Res.data.map((pack: Record<string, unknown>) => {
-        const rawItems = Array.isArray(pack.community_pack_items)
-          ? (pack.community_pack_items as { position?: number; item_data?: Record<string, unknown> }[])
-          : [];
-        rawItems.sort((a, b) => (a.position || 0) - (b.position || 0));
-        const items: CommunityPackItemSnapshot[] = rawItems
-          .map((row) => row.item_data)
-          .filter((x): x is Record<string, unknown> => Boolean(x))
-          .map((raw) => {
-            const norm = normalizeRawVocabularyItem(raw);
-            return norm ? toSnapshot(norm) : null;
+    if (!packsRes.error && Array.isArray(packsRes.data)) {
+      const packs = packsRes.data as Record<string, unknown>[];
+      const itemsByPack = new Map<string, CommunityPackItemSnapshot[]>();
+      const pageSize = 1000;
+      const concurrency = 6;
+
+      for (let i = 0; i < packs.length; i += concurrency) {
+        const batch = packs.slice(i, i + concurrency);
+        await Promise.all(
+          batch.map(async (pack) => {
+            const packId = String(pack.id);
+            const rawItems: { position?: number; item_data?: Record<string, unknown> }[] = [];
+            let from = 0;
+            while (true) {
+              const res = await this.client
+                .from('community_pack_items')
+                .select('position, item_data')
+                .eq('pack_id', packId)
+                .order('position', { ascending: true })
+                .range(from, from + pageSize - 1);
+              if (res.error) throw res.error;
+              const rows = (res.data || []) as { position?: number; item_data?: Record<string, unknown> }[];
+              rawItems.push(...rows);
+              if (rows.length < pageSize) break;
+              from += pageSize;
+            }
+            const items: CommunityPackItemSnapshot[] = rawItems
+              .map((row) => row.item_data)
+              .filter((x): x is Record<string, unknown> => Boolean(x))
+              .map((raw) => {
+                const norm = normalizeRawVocabularyItem(raw);
+                return norm ? toSnapshot(norm) : null;
+              })
+              .filter((x): x is CommunityPackItemSnapshot => x !== null);
+            itemsByPack.set(packId, items);
           })
-          .filter((x): x is CommunityPackItemSnapshot => x !== null);
+        );
+      }
 
-        return {
-          id: String(pack.id),
-          owner_id: typeof pack.owner_id === 'string' ? pack.owner_id : null,
-          title: String(pack.title || 'Community Pack'),
-          description: String(pack.description || ''),
-          source: `Chia sẻ bởi ${String(pack.author_label || 'thành viên')}`,
-          author_label: String(pack.author_label || 'member'),
-          status: 'published',
-          published_at: String(pack.published_at || pack.created_at || new Date().toISOString()),
-          created_at: String(pack.created_at || new Date().toISOString()),
-          updated_at: String(pack.updated_at || pack.created_at || new Date().toISOString()),
-          items,
-        };
-      });
+      return packs.map((pack) => ({
+        id: String(pack.id),
+        owner_id: typeof pack.owner_id === 'string' ? pack.owner_id : null,
+        title: String(pack.title || 'Community Pack'),
+        description: String(pack.description || ''),
+        source: `Chia sẻ bởi ${String(pack.author_label || 'thành viên')}`,
+        author_label: String(pack.author_label || 'member'),
+        status: 'published',
+        published_at: String(pack.published_at || pack.created_at || new Date().toISOString()),
+        created_at: String(pack.created_at || new Date().toISOString()),
+        updated_at: String(pack.updated_at || pack.created_at || new Date().toISOString()),
+        items: itemsByPack.get(String(pack.id)) || [],
+      }));
     }
 
     // Fallback to legacy v1 read-only `vocabulary_sets` where is_public = true
