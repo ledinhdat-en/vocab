@@ -350,8 +350,12 @@ export class RemoteVocabularyRepository {
       }
       return base;
     });
-    const { error } = await this.client.from('user_progress').upsert(rows, { onConflict: 'user_id,item_id' });
-    if (error) throw error;
+    for (let i = 0; i < rows.length; i += 200) {
+      const { error } = await this.client
+        .from('user_progress')
+        .upsert(rows.slice(i, i + 200), { onConflict: 'user_id,item_id' });
+      if (error) throw error;
+    }
   }
 
   async upsertSessions(sessions: PracticeSession[], userId: string, schemaMode: DetectedSchemaMode): Promise<void> {
@@ -422,6 +426,23 @@ export class RemoteVocabularyRepository {
     if (error) throw error;
   }
 
+  private async fetchAllPages<T>(
+    fetchPage: (from: number, to: number) => PromiseLike<{ data: unknown[] | null; error: unknown }>,
+    pageSize = 1000
+  ): Promise<T[]> {
+    const out: T[] = [];
+    let from = 0;
+    while (true) {
+      const { data, error } = await fetchPage(from, from + pageSize - 1);
+      if (error) throw error;
+      const rows = (data || []) as T[];
+      out.push(...rows);
+      if (rows.length < pageSize) break;
+      from += pageSize;
+    }
+    return out;
+  }
+
   async pullUserData(userId: string, schemaMode: DetectedSchemaMode): Promise<{
     sets: VocabularySet[];
     items: VocabularyItem[];
@@ -430,11 +451,20 @@ export class RemoteVocabularyRepository {
     logs: PracticeLog[];
   }> {
     const ownerCol = schemaMode === 'v2' ? 'owner_id' : 'user_id';
-    const { data: remoteSets, error: setErr } = await this.client
-      .from('vocabulary_sets')
-      .select('*')
-      .eq(ownerCol, userId);
-    if (setErr) throw setErr;
+    const [remoteSetsRes, remoteProgRows, remoteLogsRes] = await Promise.all([
+      this.client.from('vocabulary_sets').select('*').eq(ownerCol, userId),
+      this.fetchAllPages<Record<string, unknown>>((from, to) =>
+        this.client.from('user_progress').select('*').eq('user_id', userId).range(from, to)
+      ),
+      this.client
+        .from('practice_logs')
+        .select('*')
+        .eq('user_id', userId)
+        .order('answered_at', { ascending: false })
+        .limit(500),
+    ]);
+    if (remoteSetsRes.error) throw remoteSetsRes.error;
+    const remoteSets = remoteSetsRes.data;
 
     const now = new Date().toISOString();
     const sets: VocabularySet[] = (remoteSets || []).map((rs: Record<string, unknown>) => ({
@@ -458,26 +488,27 @@ export class RemoteVocabularyRepository {
     const links: VocabularySetItem[] = [];
 
     if (schemaMode === 'v2') {
-      const [{ data: remoteItems, error: itemErr }, sourcesRes] = await Promise.all([
-        this.client.from('vocabulary_items').select('*').eq('owner_id', userId),
-        (async () => {
-          try {
-            return await this.client.from('vocabulary_sources').select('*').eq('user_id', userId);
-          } catch {
-            return { data: null, error: null };
-          }
-        })(),
+      const setIds = sets.map((s) => s.id);
+      const [remoteItems, remoteSources, remoteLinks] = await Promise.all([
+        this.fetchAllPages<Record<string, unknown>>((from, to) =>
+          this.client.from('vocabulary_items').select('*').eq('owner_id', userId).range(from, to)
+        ),
+        this.fetchAllPages<Record<string, unknown>>((from, to) =>
+          this.client.from('vocabulary_sources').select('*').eq('user_id', userId).range(from, to)
+        ).catch(() => [] as Record<string, unknown>[]),
+        setIds.length
+          ? this.fetchAllPages<Record<string, unknown>>((from, to) =>
+              this.client.from('vocabulary_set_items').select('*').in('set_id', setIds).range(from, to)
+            )
+          : Promise.resolve([] as Record<string, unknown>[]),
       ]);
-      if (itemErr) throw itemErr;
 
       const sourceById = new Map<string, Record<string, unknown>>();
-      if (!sourcesRes.error && Array.isArray(sourcesRes.data)) {
-        for (const s of sourcesRes.data as Record<string, unknown>[]) {
-          if (typeof s.id === 'string') sourceById.set(s.id, s);
-        }
+      for (const s of remoteSources) {
+        if (typeof s.id === 'string') sourceById.set(s.id, s);
       }
 
-      for (const row of (remoteItems || []) as Record<string, unknown>[]) {
+      for (const row of remoteItems) {
         const norm = normalizeRawVocabularyItem(row, {
           preserveId: true,
           isRemoteRowWithoutSourceCols: true,
@@ -537,19 +568,14 @@ export class RemoteVocabularyRepository {
         }
         items.push(norm);
       }
-      if (sets.length) {
-        const { data: remoteLinks } = await this.client
-          .from('vocabulary_set_items')
-          .select('*')
-          .in('set_id', sets.map((s) => s.id));
-        for (const rl of (remoteLinks || []) as Record<string, unknown>[]) {
-          links.push({
-            set_id: String(rl.set_id),
-            item_id: String(rl.item_id),
-            position: Number(rl.position) || 0,
-            added_at: String(rl.added_at || now),
-          });
-        }
+
+      for (const rl of remoteLinks) {
+        links.push({
+          set_id: String(rl.set_id),
+          item_id: String(rl.item_id),
+          position: Number(rl.position) || 0,
+          added_at: String(rl.added_at || now),
+        });
       }
     } else if (sets.length) {
       const { data: remoteLinks } = await this.client
@@ -570,8 +596,7 @@ export class RemoteVocabularyRepository {
       }
     }
 
-    const { data: remoteProg } = await this.client.from('user_progress').select('*').eq('user_id', userId);
-    const progress: UserProgress[] = ((remoteProg || []) as Record<string, unknown>[]).map((rp) => ({
+    const progress: UserProgress[] = remoteProgRows.map((rp) => ({
       item_id: String(rp.item_id),
       user_id: String(rp.user_id || userId),
       status: rp.status === 'new' || rp.status === 'learning' || rp.status === 'known' ? rp.status : 'new',
@@ -588,13 +613,7 @@ export class RemoteVocabularyRepository {
       updated_at: String(rp.updated_at || now),
     }));
 
-    const { data: remoteLogs } = await this.client
-      .from('practice_logs')
-      .select('*')
-      .eq('user_id', userId)
-      .order('answered_at', { ascending: false })
-      .limit(500);
-
+    const remoteLogs = remoteLogsRes.data;
     const logs: PracticeLog[] = ((remoteLogs || []) as Record<string, unknown>[]).map((rl) => {
       const respSec = Number(rl.response_time) || 0;
       const respMs = Number(rl.response_time_ms) || Math.round(respSec * 1000);
@@ -614,6 +633,97 @@ export class RemoteVocabularyRepository {
     });
 
     return { sets, items, links, progress, logs };
+  }
+
+  /**
+   * Lightweight single-query fetch for Community catalog: returns pack metadata + exact
+   * Postgres item counts WITHOUT downloading thousands of JSONB snapshots upfront.
+   */
+  async fetchCommunityPackSummaries(): Promise<CommunityPack[]> {
+    const packsRes = await this.client
+      .from('community_packs')
+      .select(
+        'id, owner_id, title, description, author_label, status, published_at, created_at, updated_at, community_pack_items(count)'
+      )
+      .eq('status', 'published')
+      .order('published_at', { ascending: false })
+      .limit(100);
+
+    if (!packsRes.error && Array.isArray(packsRes.data)) {
+      const allPacks = packsRes.data as Record<string, unknown>[];
+      const redundantIds = findRedundantCombinedPackIds(
+        allPacks.map((p) => ({
+          id: String(p.id),
+          author_label: typeof p.author_label === 'string' ? p.author_label : undefined,
+        }))
+      );
+      const packs = allPacks.filter((p) => !redundantIds.has(String(p.id)));
+      const now = new Date().toISOString();
+
+      return packs.map((pack) => {
+        const countArr = pack.community_pack_items as { count?: number }[] | undefined;
+        const itemCount =
+          Array.isArray(countArr) && typeof countArr[0]?.count === 'number'
+            ? countArr[0].count
+            : 0;
+        return {
+          id: String(pack.id),
+          owner_id: typeof pack.owner_id === 'string' ? pack.owner_id : null,
+          title: String(pack.title || 'Community Pack'),
+          description: String(pack.description || ''),
+          source: `Chia sẻ bởi ${String(pack.author_label || 'thành viên')}`,
+          author_label: String(pack.author_label || 'member'),
+          status: 'published',
+          published_at: String(pack.published_at || pack.created_at || now),
+          created_at: String(pack.created_at || now),
+          updated_at: String(pack.updated_at || pack.created_at || now),
+          items: [],
+          item_count: itemCount,
+          items_loaded: false,
+        };
+      });
+    }
+
+    // Legacy v1 fallback
+    return this.fetchCommunityPacks();
+  }
+
+  /**
+   * Lazily fetches `community_pack_items` for one or more pack IDs in minimal paginated requests
+   * (e.g., an entire 500-word series across 10 sections loads in a single HTTP request).
+   */
+  async fetchCommunityPacksItems(
+    packIds: string[]
+  ): Promise<Map<string, CommunityPackItemSnapshot[]>> {
+    const result = new Map<string, CommunityPackItemSnapshot[]>();
+    const uniqueIds = Array.from(new Set(packIds.filter(Boolean)));
+    if (!uniqueIds.length) return result;
+    for (const id of uniqueIds) result.set(id, []);
+
+    const rows = await this.fetchAllPages<{
+      pack_id: string;
+      position?: number;
+      item_data?: Record<string, unknown>;
+    }>((from, to) =>
+      this.client
+        .from('community_pack_items')
+        .select('pack_id, position, item_data')
+        .in('pack_id', uniqueIds)
+        .order('pack_id', { ascending: true })
+        .order('position', { ascending: true })
+        .range(from, to)
+    );
+
+    for (const row of rows) {
+      if (!row.item_data) continue;
+      const norm = normalizeRawVocabularyItem(row.item_data);
+      if (!norm) continue;
+      const bucket = result.get(row.pack_id) || [];
+      bucket.push(toSnapshot(norm));
+      result.set(row.pack_id, bucket);
+    }
+
+    return result;
   }
 
   async fetchCommunityPacks(): Promise<CommunityPack[]> {

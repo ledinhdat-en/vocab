@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   Globe,
@@ -12,6 +12,7 @@ import {
   ChevronDown,
   Check,
   Layers,
+  Loader2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
@@ -29,6 +30,7 @@ import {
   buildExistingTermIndex,
   countOwnedSnapshots,
   filterNewSnapshots,
+  getPackItemCount,
   groupCommunityPacks,
   type CommunitySeries,
 } from '@/core/services/CommunityGrouping';
@@ -94,11 +96,18 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
   const { lang, t } = useI18n();
 
   const [search, setSearch] = useState('');
-  const [previewPack, setPreviewPack] = useState<CommunityPack | null>(null);
+  const [previewPackId, setPreviewPackId] = useState<string | null>(null);
   const [activeSeriesId, setActiveSeriesId] = useState<string | null>(null);
   const [seriesSearch, setSeriesSearch] = useState('');
   const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set());
   const [importingKey, setImportingKey] = useState<string | null>(null);
+
+  const [loadedItemsByPack, setLoadedItemsByPack] = useState<
+    Record<string, CommunityPackItemSnapshot[]>
+  >({});
+  const [loadingPackIds, setLoadingPackIds] = useState<Set<string>>(new Set());
+  const loadedRef = useRef<Record<string, CommunityPackItemSnapshot[]>>({});
+  const inFlightRef = useRef<Map<string, Promise<void>>>(new Map());
 
   const [publishOpen, setPublishOpen] = useState(false);
   const [pubTitle, setPubTitle] = useState('');
@@ -109,23 +118,109 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
   const [absorbOthers, setAbsorbOthers] = useState(false);
   const [deletingPack, setDeletingPack] = useState<CommunityPack | null>(null);
 
+  // Fast single-query catalog fetch (metadata + item counts only — no 2MB upfront payload)
   const query = useQuery({
-    queryKey: ['community_packs'],
+    queryKey: ['community_packs_summaries'],
     queryFn: async () => {
       const client = getSupabaseClient();
       if (!client) throw new Error('Supabase chưa được cấu hình.');
       const repo = new RemoteVocabularyRepository(client);
-      return repo.fetchCommunityPacks();
+      return repo.fetchCommunityPackSummaries();
     },
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
     retry: 1,
   });
+
+  const hydratedPacks = useMemo(() => {
+    const raw = query.data || [];
+    return raw.map((p) => {
+      const cached = loadedItemsByPack[p.id];
+      if (cached) {
+        return { ...p, items: cached, item_count: cached.length, items_loaded: true };
+      }
+      return p;
+    });
+  }, [query.data, loadedItemsByPack]);
+
+  const packById = useMemo(() => {
+    const m = new Map<string, CommunityPack>();
+    for (const p of hydratedPacks) m.set(p.id, p);
+    return m;
+  }, [hydratedPacks]);
+
+  const ensurePacksLoaded = useCallback(
+    async (packIds: string[]): Promise<Record<string, CommunityPackItemSnapshot[]>> => {
+      const unique = Array.from(new Set(packIds.filter(Boolean)));
+      const missing: string[] = [];
+      const waiting: Promise<void>[] = [];
+
+      for (const id of unique) {
+        if (loadedRef.current[id]) continue;
+        const p = packById.get(id);
+        if (p && p.items_loaded !== false) {
+          loadedRef.current[id] = p.items;
+          continue;
+        }
+        const pending = inFlightRef.current.get(id);
+        if (pending) {
+          waiting.push(pending);
+        } else {
+          missing.push(id);
+        }
+      }
+
+      if (missing.length > 0) {
+        const client = getSupabaseClient();
+        if (!client) throw new Error('Supabase chưa được cấu hình.');
+        const repo = new RemoteVocabularyRepository(client);
+
+        setLoadingPackIds((prev) => {
+          const next = new Set(prev);
+          for (const id of missing) next.add(id);
+          return next;
+        });
+
+        const req = repo
+          .fetchCommunityPacksItems(missing)
+          .then((fetched) => {
+            const patch: Record<string, CommunityPackItemSnapshot[]> = {};
+            for (const [id, list] of fetched.entries()) {
+              loadedRef.current[id] = list;
+              patch[id] = list;
+            }
+            setLoadedItemsByPack((prev) => ({ ...prev, ...patch }));
+          })
+          .finally(() => {
+            for (const id of missing) inFlightRef.current.delete(id);
+            setLoadingPackIds((prev) => {
+              const next = new Set(prev);
+              for (const id of missing) next.delete(id);
+              return next;
+            });
+          });
+
+        for (const id of missing) inFlightRef.current.set(id, req);
+        waiting.push(req);
+      }
+
+      if (waiting.length > 0) {
+        await Promise.all(waiting);
+      }
+
+      const out: Record<string, CommunityPackItemSnapshot[]> = {};
+      for (const id of unique) {
+        out[id] = loadedRef.current[id] || packById.get(id)?.items || [];
+      }
+      return out;
+    },
+    [packById]
+  );
 
   const existingIndex = useMemo(() => buildExistingTermIndex(items), [items]);
 
   const catalog = useMemo(
-    () => groupCommunityPacks(query.data || [], lang),
-    [query.data, lang]
+    () => groupCommunityPacks(hydratedPacks, lang),
+    [hydratedPacks, lang]
   );
 
   const filteredCatalog = useMemo(() => {
@@ -158,10 +253,31 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
     return found && found.kind === 'series' ? found : null;
   }, [catalog, activeSeriesId]);
 
-  const activeSeriesStats = useMemo(
-    () => (activeSeries ? countOwnedSnapshots(activeSeries.allItems, existingIndex) : null),
-    [activeSeries, existingIndex]
+  const previewPack: CommunityPack | null = useMemo(
+    () => (previewPackId ? packById.get(previewPackId) || null : null),
+    [previewPackId, packById]
   );
+
+  // When searching words inside an open series modal, lazily load that series in 1 request (debounced)
+  useEffect(() => {
+    if (!activeSeries || activeSeries.allLoaded) return;
+    if (seriesSearch.trim().length < 2) return;
+    const timer = setTimeout(() => {
+      void ensurePacksLoaded(activeSeries.sections.map((s) => s.id)).catch(() => {
+        // ignore transient errors during search preload
+      });
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [activeSeries, seriesSearch, ensurePacksLoaded]);
+
+  const activeSeriesStats = useMemo(() => {
+    if (!activeSeries) return null;
+    if (!activeSeries.allLoaded) {
+      return { owned: 0, fresh: activeSeries.totalCount, total: activeSeries.totalCount, known: false };
+    }
+    const counts = countOwnedSnapshots(activeSeries.allItems, existingIndex);
+    return { ...counts, known: true };
+  }, [activeSeries, existingIndex]);
 
   const visibleSeriesSections = useMemo(() => {
     if (!activeSeries) return [];
@@ -170,12 +286,18 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
 
     return activeSeries.sections
       .map((section, idx) => {
-        const stats = countOwnedSnapshots(section.items, existingIndex);
+        const isLoaded = section.items_loaded !== false;
+        const total = getPackItemCount(section);
+        const stats = isLoaded
+          ? { ...countOwnedSnapshots(section.items, existingIndex), known: true }
+          : { owned: 0, fresh: total, total, known: false };
+
         if (!q) {
           return {
             section,
             indexLabel: String(idx + 1).padStart(2, '0'),
             stats,
+            isLoaded,
             displayItems: section.items,
             matchedWordCount: 0,
             hasQuery: false,
@@ -189,19 +311,24 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
             (normalizeVietnamese(section.title).includes(qVi) ||
               normalizeVietnamese(section.description).includes(qVi)));
 
-        const wordMatches = section.items.filter((it) => {
-          if (it.term.toLowerCase().includes(q)) return true;
-          if (it.pos.toLowerCase().includes(q)) return true;
-          return it.meanings_vi.some(
-            (m) => m.toLowerCase().includes(q) || (qVi.length > 0 && normalizeVietnamese(m).includes(qVi))
-          );
-        });
+        const wordMatches = isLoaded
+          ? section.items.filter((it) => {
+              if (it.term.toLowerCase().includes(q)) return true;
+              if (it.pos.toLowerCase().includes(q)) return true;
+              return it.meanings_vi.some(
+                (m) =>
+                  m.toLowerCase().includes(q) ||
+                  (qVi.length > 0 && normalizeVietnamese(m).includes(qVi))
+              );
+            })
+          : [];
 
         if (!titleMatch && wordMatches.length === 0) return null;
         return {
           section,
           indexLabel: String(idx + 1).padStart(2, '0'),
           stats,
+          isLoaded,
           displayItems: wordMatches.length > 0 ? wordMatches : section.items,
           matchedWordCount: wordMatches.length,
           hasQuery: true,
@@ -213,19 +340,20 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
   // Personal packs owned by the signed-in user (exclude curated LexiFlow library packs from auto-merge!)
   const myPacks = useMemo(
     () =>
-      (query.data || [])
+      hydratedPacks
         .filter((p) => user && p.owner_id === user.id && p.author_label !== 'LexiFlow')
-        .sort((a, b) => b.items.length - a.items.length),
-    [query.data, user]
+        .sort((a, b) => getPackItemCount(b) - getPackItemCount(a)),
+    [hydratedPacks, user]
   );
   const otherMyPacks = myPacks.filter((p) => p.id !== targetPackId);
 
   const mergePreview = useMemo(() => {
     if (targetPackId === '__new__') return null;
     const target = myPacks.find((p) => p.id === targetPackId);
-    if (!target) return null;
-    const keys = new Set<string>();
+    if (!target || target.items_loaded === false) return null;
     const sources = absorbOthers ? [target, ...otherMyPacks] : [target];
+    if (sources.some((p) => p.items_loaded === false)) return null;
+    const keys = new Set<string>();
     for (const p of sources) for (const it of p.items) keys.add(normalizeAnswer(it.term));
     let added = 0;
     let updated = 0;
@@ -241,21 +369,25 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
     return { added, updated, total: keys.size + added };
   }, [targetPackId, myPacks, otherMyPacks, absorbOthers, items, selectedIds]);
 
-  const importSnapshots = async (params: {
+  const importPackIds = async (params: {
     key: string;
     title: string;
-    snapshots: CommunityPackItemSnapshot[];
+    packIds: string[];
     closeAfter?: boolean;
   }) => {
     if (importingKey) return;
-    const { fresh, skipped } = filterNewSnapshots(params.snapshots, existingIndex);
-    if (fresh.length === 0) {
-      pushToast(t.vocabulary.importAllOwnedToast, 'info');
-      return;
-    }
-
     setImportingKey(params.key);
     try {
+      const loadedMap = await ensurePacksLoaded(params.packIds);
+      const combined: CommunityPackItemSnapshot[] = [];
+      for (const id of params.packIds) {
+        combined.push(...(loadedMap[id] || []));
+      }
+      const { fresh, skipped } = filterNewSnapshots(combined, existingIndex);
+      if (fresh.length === 0) {
+        pushToast(t.vocabulary.importAllOwnedToast, 'info');
+        return;
+      }
       const created = fresh.map((snap) => buildWordFromSnapshot(snap, params.title));
       await saveBatchItems(created, null, params.title);
       pushToast(
@@ -263,7 +395,7 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
         'success'
       );
       if (params.closeAfter) {
-        setPreviewPack(null);
+        setPreviewPackId(null);
         setActiveSeriesId(null);
         onImported();
       }
@@ -280,13 +412,32 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
     setExpandedSections(new Set());
   };
 
+  const openPreviewPack = (pack: CommunityPack) => {
+    setPreviewPackId(pack.id);
+    void ensurePacksLoaded([pack.id]).catch((err) => {
+      pushToast(getErrorMessage(err, t.common.errorTitle), 'error');
+    });
+  };
+
   const toggleSection = (sectionId: string) => {
+    const willExpand = !expandedSections.has(sectionId);
     setExpandedSections((prev) => {
       const next = new Set(prev);
       if (next.has(sectionId)) next.delete(sectionId);
       else next.add(sectionId);
       return next;
     });
+    if (willExpand) {
+      void ensurePacksLoaded([sectionId]).catch((err) => {
+        pushToast(getErrorMessage(err, t.common.errorTitle), 'error');
+      });
+    }
+  };
+
+  const handleRefresh = () => {
+    loadedRef.current = {};
+    setLoadedItemsByPack({});
+    void query.refetch();
   };
 
   const openPublish = () => {
@@ -303,6 +454,9 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
       setPubTitle(primary.title);
       setPubDesc(primary.description);
       setAbsorbOthers(myPacks.length > 1);
+      void ensurePacksLoaded(myPacks.map((p) => p.id)).catch(() => {
+        // merge preview is optional; merge RPC still runs server-side
+      });
     } else {
       setTargetPackId('__new__');
       setAbsorbOthers(false);
@@ -357,7 +511,7 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
           'success'
         );
         setPublishOpen(false);
-        void query.refetch();
+        handleRefresh();
         return;
       }
       await repo.publishCommunityPack({
@@ -370,7 +524,7 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
       });
       pushToast(`Đã xuất bản snapshot "${pubTitle.trim()}" (${chosen.length} từ).`, 'success');
       setPublishOpen(false);
-      void query.refetch();
+      handleRefresh();
     } catch (err) {
       pushToast(getErrorMessage(err, 'Không thể chia sẻ bộ từ.'), 'error');
     } finally {
@@ -389,16 +543,20 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
         userId: user.id,
         schemaMode,
       });
-      if (previewPack?.id === deletingPack.id) {
-        setPreviewPack(null);
+      if (previewPackId === deletingPack.id) {
+        setPreviewPackId(null);
       }
       setDeletingPack(null);
       pushToast(t.vocabulary.unshareDoneToast, 'success');
-      void query.refetch();
+      handleRefresh();
     } catch (err) {
       pushToast(getErrorMessage(err, t.common.errorTitle), 'error');
     }
   };
+
+  const activeSeriesLoading = Boolean(
+    activeSeries && activeSeries.sections.some((s) => loadingPackIds.has(s.id))
+  );
 
   return (
     <div className="space-y-4">
@@ -413,7 +571,7 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
           />
         </div>
         <div className="flex items-center gap-2">
-          <Button size="sm" variant="secondary" onClick={() => void query.refetch()}>
+          <Button size="sm" variant="secondary" onClick={handleRefresh}>
             <RefreshCw className={`w-3.5 h-3.5 ${query.isFetching ? 'animate-spin' : ''}`} />
             {t.common.refresh}
           </Button>
@@ -430,7 +588,7 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
         <ErrorState
           title={t.vocabulary.communityErrorTitle}
           message={getErrorMessage(query.error)}
-          onRetry={() => void query.refetch()}
+          onRetry={handleRefresh}
         />
       ) : filteredCatalog.length === 0 ? (
         <EmptyState
@@ -442,8 +600,10 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filteredCatalog.map((entry) => {
             if (entry.kind === 'series') {
-              const stats = countOwnedSnapshots(entry.allItems, existingIndex);
-              const allOwned = stats.total > 0 && stats.fresh === 0;
+              const stats = entry.allLoaded
+                ? countOwnedSnapshots(entry.allItems, existingIndex)
+                : null;
+              const allOwned = Boolean(stats && stats.total > 0 && stats.fresh === 0);
               const isImporting = importingKey === entry.id;
 
               return (
@@ -466,7 +626,7 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
                         </h3>
                       </div>
                       <Badge tone="primary" className="shrink-0">
-                        {stats.total} {t.common.words}
+                        {entry.totalCount} {t.common.words}
                       </Badge>
                     </div>
                     {entry.description ? (
@@ -485,7 +645,7 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
                           <Check className="w-3 h-3" />
                           {t.vocabulary.importedAllBadge}
                         </Badge>
-                      ) : stats.owned > 0 ? (
+                      ) : stats && stats.owned > 0 ? (
                         <Badge tone="success">
                           {fill(t.vocabulary.ownedCountBadge, {
                             owned: stats.owned,
@@ -526,15 +686,17 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
                       className="flex-1"
                       disabled={allOwned || Boolean(importingKey)}
                       onClick={() =>
-                        void importSnapshots({
+                        void importPackIds({
                           key: entry.id,
                           title: entry.title,
-                          snapshots: entry.allItems,
+                          packIds: entry.sections.map((s) => s.id),
                           closeAfter: true,
                         })
                       }
                     >
-                      {allOwned ? (
+                      {isImporting ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : allOwned ? (
                         <Check className="w-3.5 h-3.5" />
                       ) : (
                         <Download className="w-3.5 h-3.5" />
@@ -551,8 +713,12 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
             }
 
             const pack = entry.pack;
-            const stats = countOwnedSnapshots(pack.items, existingIndex);
-            const allOwned = stats.total > 0 && stats.fresh === 0;
+            const totalCount = getPackItemCount(pack);
+            const stats =
+              pack.items_loaded !== false
+                ? countOwnedSnapshots(pack.items, existingIndex)
+                : null;
+            const allOwned = Boolean(stats && stats.total > 0 && stats.fresh === 0);
             const isImporting = importingKey === pack.id;
             const isOwnedByUser =
               Boolean(user) && pack.owner_id === user?.id && pack.author_label !== 'LexiFlow';
@@ -570,7 +736,7 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
                         <Badge tone="success">{t.vocabulary.ownPackBadge}</Badge>
                       ) : null}
                       <Badge tone="primary">
-                        {pack.items.length} {t.common.words}
+                        {totalCount} {t.common.words}
                       </Badge>
                     </div>
                   </div>
@@ -584,7 +750,7 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
                         <Check className="w-3 h-3" />
                         {t.vocabulary.importedAllBadge}
                       </Badge>
-                    ) : stats.owned > 0 ? (
+                    ) : stats && stats.owned > 0 ? (
                       <Badge tone="success">
                         {fill(t.vocabulary.ownedCountBadge, {
                           owned: stats.owned,
@@ -593,23 +759,27 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
                       </Badge>
                     ) : null}
                   </div>
-                  <div className="flex flex-wrap gap-1 pt-1">
-                    {pack.items.slice(0, 4).map((it, i) => (
-                      <span key={i} className="px-2 py-0.5 rounded bg-surface-secondary text-[11px]">
-                        {it.term}
-                      </span>
-                    ))}
-                    {pack.items.length > 4 ? (
-                      <span className="text-[11px] text-text-secondary">+{pack.items.length - 4}</span>
-                    ) : null}
-                  </div>
+                  {pack.items.length > 0 ? (
+                    <div className="flex flex-wrap gap-1 pt-1">
+                      {pack.items.slice(0, 4).map((it, i) => (
+                        <span key={i} className="px-2 py-0.5 rounded bg-surface-secondary text-[11px]">
+                          {it.term}
+                        </span>
+                      ))}
+                      {pack.items.length > 4 ? (
+                        <span className="text-[11px] text-text-secondary">
+                          +{pack.items.length - 4}
+                        </span>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
                 <div className="flex gap-2 pt-3 border-t border-border">
                   <Button
                     size="sm"
                     variant="secondary"
                     className="flex-1"
-                    onClick={() => setPreviewPack(pack)}
+                    onClick={() => openPreviewPack(pack)}
                   >
                     <Eye className="w-3.5 h-3.5" />
                     {t.common.preview}
@@ -620,15 +790,17 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
                     className="flex-1"
                     disabled={allOwned || Boolean(importingKey)}
                     onClick={() =>
-                      void importSnapshots({
+                      void importPackIds({
                         key: pack.id,
                         title: pack.title,
-                        snapshots: pack.items,
+                        packIds: [pack.id],
                         closeAfter: true,
                       })
                     }
                   >
-                    {allOwned ? (
+                    {isImporting ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : allOwned ? (
                       <Check className="w-3.5 h-3.5" />
                     ) : (
                       <Download className="w-3.5 h-3.5" />
@@ -675,7 +847,11 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
           <div className="p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-center gap-2.5">
               <div className="relative flex-1 min-w-[200px]">
-                <Search className="w-4 h-4 text-text-secondary absolute left-3 top-1/2 -translate-y-1/2" />
+                {activeSeriesLoading && seriesSearch.trim().length >= 2 ? (
+                  <Loader2 className="w-4 h-4 text-primary animate-spin absolute left-3 top-1/2 -translate-y-1/2" />
+                ) : (
+                  <Search className="w-4 h-4 text-text-secondary absolute left-3 top-1/2 -translate-y-1/2" />
+                )}
                 <Input
                   value={seriesSearch}
                   onChange={(e) => setSeriesSearch(e.target.value)}
@@ -686,42 +862,58 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
               <Button
                 size="sm"
                 variant="primary"
-                disabled={activeSeriesStats.fresh === 0 || Boolean(importingKey)}
+                disabled={
+                  (activeSeriesStats.known && activeSeriesStats.fresh === 0) ||
+                  Boolean(importingKey)
+                }
                 onClick={() =>
-                  void importSnapshots({
+                  void importPackIds({
                     key: activeSeries.id,
                     title: activeSeries.title,
-                    snapshots: activeSeries.allItems,
+                    packIds: activeSeries.sections.map((s) => s.id),
                     closeAfter: true,
                   })
                 }
               >
-                {activeSeriesStats.fresh === 0 ? (
+                {importingKey === activeSeries.id ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : activeSeriesStats.known && activeSeriesStats.fresh === 0 ? (
                   <Check className="w-3.5 h-3.5" />
                 ) : (
                   <Download className="w-3.5 h-3.5" />
                 )}
                 {importingKey === activeSeries.id
                   ? t.vocabulary.importingProgress
-                  : activeSeriesStats.fresh === 0
+                  : activeSeriesStats.known && activeSeriesStats.fresh === 0
                     ? t.vocabulary.importedAllBadge
-                    : fill(t.vocabulary.importAllCount, { n: activeSeriesStats.fresh })}
+                    : activeSeriesStats.known
+                      ? fill(t.vocabulary.importAllCount, { n: activeSeriesStats.fresh })
+                      : `${t.vocabulary.importAll} (${activeSeriesStats.total})`}
               </Button>
             </div>
 
             {visibleSeriesSections.length === 0 ? (
               <div className="py-10 text-center text-sm text-text-secondary border border-dashed border-border rounded-[12px]">
-                {t.vocabulary.noMatchingSections}
+                {activeSeriesLoading ? t.common.loading : t.vocabulary.noMatchingSections}
               </div>
             ) : (
               <div className="border border-border rounded-[12px] divide-y divide-border overflow-hidden">
                 {visibleSeriesSections.map(
-                  ({ section, indexLabel, stats, displayItems, matchedWordCount, hasQuery }) => {
+                  ({
+                    section,
+                    indexLabel,
+                    stats,
+                    isLoaded,
+                    displayItems,
+                    matchedWordCount,
+                    hasQuery,
+                  }) => {
                     const autoExpand =
                       hasQuery && matchedWordCount > 0 && visibleSeriesSections.length <= 3;
                     const isExpanded = expandedSections.has(section.id) || autoExpand;
-                    const sectionAllOwned = stats.total > 0 && stats.fresh === 0;
+                    const sectionAllOwned = stats.known && stats.total > 0 && stats.fresh === 0;
                     const isSectionImporting = importingKey === section.id;
+                    const isSectionLoading = loadingPackIds.has(section.id);
 
                     return (
                       <div key={section.id} className="bg-surface">
@@ -748,9 +940,13 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
                                     <Check className="w-2.5 h-2.5" />
                                     {t.vocabulary.importedAllBadge}
                                   </Badge>
-                                ) : stats.owned > 0 ? (
+                                ) : stats.known && stats.owned > 0 ? (
                                   <span className="text-success font-medium">
-                                    · {fill(t.vocabulary.ownedCountBadge, { owned: stats.owned, total: stats.total })}
+                                    ·{' '}
+                                    {fill(t.vocabulary.ownedCountBadge, {
+                                      owned: stats.owned,
+                                      total: stats.total,
+                                    })}
                                   </span>
                                 ) : null}
                                 {hasQuery && matchedWordCount > 0 ? (
@@ -768,15 +964,17 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
                               disabled={sectionAllOwned || Boolean(importingKey)}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                void importSnapshots({
+                                void importPackIds({
                                   key: section.id,
                                   title: section.title,
-                                  snapshots: section.items,
+                                  packIds: [section.id],
                                   closeAfter: false,
                                 });
                               }}
                             >
-                              {sectionAllOwned ? (
+                              {isSectionImporting ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : sectionAllOwned ? (
                                 <Check className="w-3.5 h-3.5 text-success" />
                               ) : (
                                 <Download className="w-3.5 h-3.5" />
@@ -804,9 +1002,16 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
 
                         {isExpanded ? (
                           <div className="border-t border-border bg-surface-secondary/30 max-h-[40vh] overflow-y-auto divide-y divide-border/80 animate-fade-in">
-                            {displayItems.map((it, i) => (
-                              <SnapshotWordRow key={`${section.id}-${it.term}-${i}`} item={it} />
-                            ))}
+                            {!isLoaded || isSectionLoading ? (
+                              <div className="py-6 flex items-center justify-center gap-2 text-xs text-text-secondary">
+                                <Loader2 className="w-4 h-4 animate-spin text-primary" />
+                                <span>{t.common.loading}</span>
+                              </div>
+                            ) : (
+                              displayItems.map((it, i) => (
+                                <SnapshotWordRow key={`${section.id}-${it.term}-${i}`} item={it} />
+                              ))
+                            )}
                           </div>
                         ) : null}
                       </div>
@@ -818,9 +1023,11 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <span className="text-xs text-text-secondary">
-                {activeSeriesStats.fresh > 0
-                  ? fill(t.vocabulary.remainingNewWords, { n: activeSeriesStats.fresh })
-                  : t.vocabulary.allWordsOwned}
+                {activeSeriesStats.known
+                  ? activeSeriesStats.fresh > 0
+                    ? fill(t.vocabulary.remainingNewWords, { n: activeSeriesStats.fresh })
+                    : t.vocabulary.allWordsOwned
+                  : `${fill(t.vocabulary.seriesBadge, { n: activeSeries.sections.length })} · ${activeSeriesStats.total} ${t.common.words}`}
               </span>
               <div className="flex items-center gap-2 ml-auto">
                 <Button variant="secondary" onClick={() => setActiveSeriesId(null)}>
@@ -828,24 +1035,29 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
                 </Button>
                 <Button
                   variant="primary"
-                  disabled={activeSeriesStats.fresh === 0 || Boolean(importingKey)}
+                  disabled={
+                    (activeSeriesStats.known && activeSeriesStats.fresh === 0) ||
+                    Boolean(importingKey)
+                  }
                   onClick={() =>
-                    void importSnapshots({
+                    void importPackIds({
                       key: activeSeries.id,
                       title: activeSeries.title,
-                      snapshots: activeSeries.allItems,
+                      packIds: activeSeries.sections.map((s) => s.id),
                       closeAfter: true,
                     })
                   }
                 >
-                  {activeSeriesStats.fresh === 0 ? (
+                  {importingKey === activeSeries.id ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : activeSeriesStats.known && activeSeriesStats.fresh === 0 ? (
                     <Check className="w-3.5 h-3.5" />
                   ) : (
                     <Download className="w-3.5 h-3.5" />
                   )}
                   {importingKey === activeSeries.id
                     ? t.vocabulary.importingProgress
-                    : activeSeriesStats.fresh === 0
+                    : activeSeriesStats.known && activeSeriesStats.fresh === 0
                       ? t.vocabulary.importedAllBadge
                       : t.vocabulary.importAll}
                 </Button>
@@ -859,21 +1071,27 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
       <Modal
         open={Boolean(previewPack)}
         onOpenChange={(v) => {
-          if (!v) setPreviewPack(null);
+          if (!v) setPreviewPackId(null);
         }}
         title={previewPack?.title || ''}
         description={
-          previewPack ? `${previewPack.items.length} ${t.common.words} · ${previewPack.source}` : ''
+          previewPack
+            ? `${getPackItemCount(previewPack)} ${t.common.words} · ${previewPack.source}`
+            : ''
         }
         maxWidth="max-w-2xl"
       >
         {previewPack ? (
           <div className="p-5 space-y-4">
-            <div className="max-h-[50vh] overflow-y-auto divide-y divide-border border border-border rounded-[10px]">
-              {previewPack.items.map((it, i) => (
-                <SnapshotWordRow key={`${previewPack.id}-${it.term}-${i}`} item={it} />
-              ))}
-            </div>
+            {previewPack.items_loaded === false || loadingPackIds.has(previewPack.id) ? (
+              <LoadingState label={t.common.loading} />
+            ) : (
+              <div className="max-h-[50vh] overflow-y-auto divide-y divide-border border border-border rounded-[10px]">
+                {previewPack.items.map((it, i) => (
+                  <SnapshotWordRow key={`${previewPack.id}-${it.term}-${i}`} item={it} />
+                ))}
+              </div>
+            )}
             <div className="flex items-center justify-between gap-2">
               {user &&
               previewPack.owner_id === user.id &&
@@ -891,23 +1109,29 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
                 <span />
               )}
               <div className="flex justify-end gap-2">
-                <Button variant="secondary" onClick={() => setPreviewPack(null)}>
+                <Button variant="secondary" onClick={() => setPreviewPackId(null)}>
                   {t.common.close}
                 </Button>
                 <Button
                   variant="primary"
                   disabled={Boolean(importingKey)}
                   onClick={() =>
-                    void importSnapshots({
+                    void importPackIds({
                       key: previewPack.id,
                       title: previewPack.title,
-                      snapshots: previewPack.items,
+                      packIds: [previewPack.id],
                       closeAfter: true,
                     })
                   }
                 >
-                  <Download className="w-3.5 h-3.5" />
-                  {t.vocabulary.importCopy}
+                  {importingKey === previewPack.id ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
+                  {importingKey === previewPack.id
+                    ? t.vocabulary.importingProgress
+                    : t.vocabulary.importCopy}
                 </Button>
               </div>
             </div>
@@ -932,7 +1156,7 @@ export function CommunityTab({ onImported }: { onImported: () => void }) {
                 <Select value={targetPackId} onChange={(e) => changeTarget(e.target.value)}>
                   {myPacks.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {t.vocabulary.shareTargetExisting}: {p.title} ({p.items.length})
+                      {t.vocabulary.shareTargetExisting}: {p.title} ({getPackItemCount(p)})
                     </option>
                   ))}
                   <option value="__new__">{t.vocabulary.shareTargetNew}</option>

@@ -125,6 +125,7 @@ export class SyncService {
   private isSyncing = false;
   private cachedSchemaMode: DetectedSchemaMode | 'unknown' = 'unknown';
   private lastSyncedAt: string | null = null;
+  private lastPulledAtMs = 0;
   private lastError: string | null = null;
   private listeners = new Set<(state: SyncStateSnapshot) => void>();
   private autoSyncTimer: ReturnType<typeof setTimeout> | null = null;
@@ -195,6 +196,35 @@ export class SyncService {
 
   async getSnapshot(): Promise<SyncStateSnapshot> {
     return this.emit();
+  }
+
+  async queueBatchUpserts(items: VocabularyItem[], links: VocabularySetItem[] = []): Promise<void> {
+    if (!items.length && !links.length) return;
+    const entries: {
+      entity_type: 'item' | 'set_item';
+      entity_id: string;
+      operation: 'upsert';
+      payload: Record<string, unknown>;
+    }[] = [];
+    for (const item of items) {
+      entries.push({
+        entity_type: 'item',
+        entity_id: item.id,
+        operation: 'upsert',
+        payload: item as unknown as Record<string, unknown>,
+      });
+    }
+    for (const link of links) {
+      entries.push({
+        entity_type: 'set_item',
+        entity_id: `${link.set_id}::${link.item_id}`,
+        operation: 'upsert',
+        payload: link as unknown as Record<string, unknown>,
+      });
+    }
+    await this.queueRepo.enqueueBatch(entries);
+    await this.emit();
+    this.scheduleAutoSync();
   }
 
   async queueItemUpsert(item: VocabularyItem): Promise<void> {
@@ -330,7 +360,7 @@ export class SyncService {
     return this.syncNow({ forceFullPush: true });
   }
 
-  async syncNow(opts?: { forceFullPush?: boolean }): Promise<{ ok: boolean; error?: string }> {
+  async syncNow(opts?: { forceFullPush?: boolean; forcePull?: boolean }): Promise<{ ok: boolean; error?: string }> {
     if (this.isSyncing) {
       this.needsFollowUpSync = true;
       return { ok: false, error: 'Đang đồng bộ.' };
@@ -363,7 +393,10 @@ export class SyncService {
     const remote = new RemoteVocabularyRepository(client);
 
     try {
-      const schemaMode = await remote.detectSchemaMode();
+      const schemaMode =
+        this.cachedSchemaMode === 'v2' || this.cachedSchemaMode === 'legacy'
+          ? this.cachedSchemaMode
+          : await remote.detectSchemaMode();
       this.cachedSchemaMode = schemaMode;
       if (schemaMode === 'missing') {
         throw new Error(
@@ -383,15 +416,15 @@ export class SyncService {
           if (!muts.length) return;
           try {
             await fn();
-            for (const m of muts) {
-              await this.queueRepo.remove(m.id);
-            }
+            await this.queueRepo.removeMany(muts.map((m) => m.id));
           } catch (err) {
             const msg = getErrorMessage(err);
             const fatal = isAuthError(err) || isSchemaMissingError(err);
-            for (const m of muts) {
-              await this.queueRepo.markRetry(m.id, msg, fatal);
-            }
+            await this.queueRepo.markRetryMany(
+              muts.map((m) => m.id),
+              msg,
+              fatal
+            );
             throw err;
           }
         };
@@ -482,48 +515,98 @@ export class SyncService {
         await this.pushLogsWithSessions(localLogs, user.id, schemaMode, remote, pushedSessionIds);
       }
 
-      // 2. Pull remote state & merge cleanly with conflict resolution
-      const pulled = await remote.pullUserData(user.id, schemaMode);
+      // 2. Pull remote state & merge cleanly with conflict resolution.
+      // Throttle redundant full pulls (60s cooldown) when only flushing local edits.
+      const PULL_COOLDOWN_MS = 60_000;
+      const shouldPull =
+        Boolean(opts?.forcePull) ||
+        Boolean(opts?.forceFullPush) ||
+        this.lastPulledAtMs === 0 ||
+        Date.now() - this.lastPulledAtMs >= PULL_COOLDOWN_MS;
 
-      const localItemsAll = await this.vocabRepo.getAllItems(true);
-      const localItemMap = new Map(localItemsAll.map((i) => [i.id, i]));
-      const itemsToSave: VocabularyItem[] = [];
-      for (const ri of pulled.items) {
-        const merged = mergeVocabularyItems(localItemMap.get(ri.id), ri);
-        itemsToSave.push(merged);
-      }
-      if (itemsToSave.length) {
-        await this.vocabRepo.putItems(itemsToSave);
-      }
+      let localChanged = false;
 
-      const localSetsAll = await this.vocabRepo.getAllSets(true);
-      const localSetMap = new Map(localSetsAll.map((s) => [s.id, s]));
-      const setsToSave: VocabularySet[] = [];
-      for (const rs of pulled.sets) {
-        const ls = localSetMap.get(rs.id);
-        if (!ls || new Date(rs.updated_at).getTime() >= new Date(ls.updated_at).getTime()) {
-          setsToSave.push(rs);
+      if (shouldPull) {
+        const pulled = await remote.pullUserData(user.id, schemaMode);
+        this.lastPulledAtMs = Date.now();
+
+        const [localItemsAll, localSetsAll, localLinksAll, localProgMap, localLogsAll] =
+          await Promise.all([
+            this.vocabRepo.getAllItems(true),
+            this.vocabRepo.getAllSets(true),
+            this.vocabRepo.getAllSetLinks(),
+            this.progressRepo.getProgressMap(),
+            this.progressRepo.getAllLogs(),
+          ]);
+
+        const localItemMap = new Map(localItemsAll.map((i) => [i.id, i]));
+        const itemsToSave: VocabularyItem[] = [];
+        for (const ri of pulled.items) {
+          const local = localItemMap.get(ri.id);
+          const merged = mergeVocabularyItems(local, ri);
+          if (
+            !local ||
+            merged.revision !== local.revision ||
+            merged.updated_at !== local.updated_at ||
+            merged.deleted_at !== local.deleted_at
+          ) {
+            itemsToSave.push(merged);
+          }
         }
-      }
-      if (setsToSave.length) {
-        await this.vocabRepo.putSets(setsToSave);
-      }
-      if (pulled.links.length) {
-        await this.vocabRepo.putSetLinks(pulled.links);
-      }
+        if (itemsToSave.length) {
+          await this.vocabRepo.putItems(itemsToSave);
+          localChanged = true;
+        }
 
-      const localProgMap = await this.progressRepo.getProgressMap();
-      const progToSave: UserProgress[] = [];
-      for (const rp of pulled.progress) {
-        const merged = mergeProgressRecords(localProgMap[rp.item_id], rp);
-        progToSave.push(merged);
-      }
-      if (progToSave.length) {
-        await this.progressRepo.putManyProgress(progToSave);
-      }
+        const localSetMap = new Map(localSetsAll.map((s) => [s.id, s]));
+        const setsToSave: VocabularySet[] = [];
+        for (const rs of pulled.sets) {
+          const ls = localSetMap.get(rs.id);
+          if (
+            !ls ||
+            new Date(rs.updated_at).getTime() > new Date(ls.updated_at).getTime() ||
+            rs.deleted_at !== ls.deleted_at
+          ) {
+            setsToSave.push(rs);
+          }
+        }
+        if (setsToSave.length) {
+          await this.vocabRepo.putSets(setsToSave);
+          localChanged = true;
+        }
 
-      if (pulled.logs.length) {
-        await this.progressRepo.appendManyLogs(pulled.logs);
+        const existingLinkKeys = new Set(localLinksAll.map((l) => `${l.set_id}::${l.item_id}`));
+        const newLinks = pulled.links.filter(
+          (l) => !existingLinkKeys.has(`${l.set_id}::${l.item_id}`)
+        );
+        if (newLinks.length) {
+          await this.vocabRepo.putSetLinks(newLinks);
+          localChanged = true;
+        }
+
+        const progToSave: UserProgress[] = [];
+        for (const rp of pulled.progress) {
+          const local = localProgMap[rp.item_id];
+          const merged = mergeProgressRecords(local, rp);
+          if (
+            !local ||
+            merged.revision !== local.revision ||
+            merged.updated_at !== local.updated_at
+          ) {
+            progToSave.push(merged);
+          }
+        }
+        if (progToSave.length) {
+          await this.progressRepo.putManyProgress(progToSave);
+          localChanged = true;
+        }
+
+        const existingLogIds = new Set(localLogsAll.map((l) => l.id));
+        const newLogs = pulled.logs.filter((l) => !existingLogIds.has(l.id));
+        if (newLogs.length) {
+          await this.progressRepo.appendManyLogs(newLogs);
+          localChanged = true;
+        }
       }
 
       const counts = await this.queueRepo.getCounts();
@@ -532,7 +615,9 @@ export class SyncService {
       this.isSyncing = false;
       const remainingActive = counts.pending + counts.failed;
       await this.emit(remainingActive + counts.attention === 0 ? 'synced' : 'pending');
-      this.onDataSynced?.();
+      if (localChanged) {
+        this.onDataSynced?.();
+      }
 
       if (this.needsFollowUpSync) {
         this.needsFollowUpSync = false;

@@ -171,4 +171,33 @@ describe('CommunityGrouping', () => {
     expect(filtered.fresh.map((s) => s.term)).toEqual(['cogent', 'panacea']);
     expect(filtered.skipped).toBe(2);
   });
+
+  it('computes exact totalCount and allLoaded=false for lightweight summary packs', () => {
+    const grouped = groupCommunityPacks(
+      [
+        pack({
+          id: 'pack_lf4_01_arg',
+          title: 'Lập luận',
+          items: [],
+          item_count: 50,
+          items_loaded: false,
+        }),
+        pack({
+          id: 'pack_lf4_02_tech',
+          title: 'Công nghệ',
+          items: [],
+          item_count: 50,
+          items_loaded: false,
+        }),
+      ],
+      'vi'
+    );
+    expect(grouped).toHaveLength(1);
+    expect(grouped[0]!.kind).toBe('series');
+    if (grouped[0]!.kind === 'series') {
+      expect(grouped[0]!.totalCount).toBe(100);
+      expect(grouped[0]!.allLoaded).toBe(false);
+      expect(grouped[0]!.sections).toHaveLength(2);
+    }
+  });
 });

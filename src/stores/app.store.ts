@@ -201,6 +201,7 @@ export interface AppState {
 let unsubSync: (() => void) | null = null;
 let authListenerBound = false;
 let windowListenersBound = false;
+let hasRunLabelRepair = false;
 
 export const useAppStore = create<AppState>((set, get) => ({
   initialized: false,
@@ -286,22 +287,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         });
       }
 
+      // Render immediately from local IndexedDB (offline-first); run session & cloud sync in background
+      set({ initialized: true, initError: null });
+
       const client = getSupabaseClient();
       if (client) {
-        const { data } = await client.auth.getSession();
-        if (data.session?.user) {
-          set({ user: data.session.user });
-          const snap = await syncService.getSnapshot();
-          set({ syncState: snap });
-          // Automatically sync on startup; retry previously stuck items once so upgrades self-heal
-          if (typeof navigator === 'undefined' || navigator.onLine) {
-            if (snap.failedCount > 0) {
-              void get().retrySync();
-            } else {
-              void get().triggerSync(false);
-            }
-          }
-        }
         if (!authListenerBound) {
           authListenerBound = true;
           client.auth.onAuthStateChange((event, session) => {
@@ -312,6 +302,20 @@ export const useAppStore = create<AppState>((set, get) => ({
             }
           });
         }
+        void client.auth.getSession().then(async ({ data }) => {
+          if (data.session?.user) {
+            set({ user: data.session.user });
+            const snap = await syncService.getSnapshot();
+            set({ syncState: snap });
+            if (typeof navigator === 'undefined' || navigator.onLine) {
+              if (snap.failedCount > 0) {
+                void get().retrySync();
+              } else {
+                void get().triggerSync(false);
+              }
+            }
+          }
+        });
       }
 
       if (typeof window !== 'undefined' && !windowListenersBound) {
@@ -323,24 +327,17 @@ export const useAppStore = create<AppState>((set, get) => ({
           }
         });
         window.addEventListener('offline', () => set({ isOnline: false }));
-        window.addEventListener('focus', () => {
-          if (get().user && get().isOnline) {
-            syncService.scheduleAutoSync(400);
-          }
-        });
         document.addEventListener('visibilitychange', () => {
           if (document.visibilityState === 'visible' && get().user && get().isOnline) {
-            void get().triggerSync(false);
+            syncService.scheduleAutoSync(1000);
           }
         });
         window.setInterval(() => {
           if (document.visibilityState === 'visible' && get().user && get().isOnline) {
             void get().triggerSync(false);
           }
-        }, 45_000);
+        }, 180_000);
       }
-
-      set({ initialized: true, initError: null });
     } catch (err) {
       set({
         initialized: true,
@@ -360,20 +357,22 @@ export const useAppStore = create<AppState>((set, get) => ({
       aiHistoryRepo.list(50),
     ]);
 
-    // Deterministic, idempotent auto-repair for mislabeled structures & POS (0 AI tokens)
-    const repaired: VocabularyItem[] = [];
-    const items = rawItems.map((it) => {
-      const fixed = repairVocabularyItemLabels(it);
-      if (fixed) {
-        repaired.push(fixed);
-        return fixed;
-      }
-      return it;
-    });
-    if (repaired.length > 0) {
-      await vocabRepo.putItems(repaired);
-      for (const fixed of repaired) {
-        void syncService.queueItemUpsert(fixed);
+    // Run deterministic auto-repair once per session instead of scanning 2,000+ items on every edit
+    let items = rawItems;
+    if (!hasRunLabelRepair) {
+      hasRunLabelRepair = true;
+      const repaired: VocabularyItem[] = [];
+      items = rawItems.map((it) => {
+        const fixed = repairVocabularyItemLabels(it);
+        if (fixed) {
+          repaired.push(fixed);
+          return fixed;
+        }
+        return it;
+      });
+      if (repaired.length > 0) {
+        await vocabRepo.putItems(repaired);
+        void syncService.queueBatchUpserts(repaired);
       }
     }
 
@@ -546,13 +545,18 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
 
     await vocabRepo.putItems(prepared);
-    for (const it of prepared) {
-      await syncService.queueItemUpsert(it);
-      if (targetSetId) {
-        const link = await vocabRepo.addItemToSet(targetSetId, it.id);
-        await syncService.queueSetLink(link, 'upsert');
-      }
+    const linksToPut = targetSetId
+      ? prepared.map((it, idx) => ({
+          set_id: targetSetId,
+          item_id: it.id,
+          position: idx,
+          added_at: now,
+        }))
+      : [];
+    if (linksToPut.length) {
+      await vocabRepo.putSetLinks(linksToPut);
     }
+    await syncService.queueBatchUpserts(prepared, linksToPut);
 
     await get().refreshFromLocal();
     return { collectionId: targetSetId, saved: prepared.length };

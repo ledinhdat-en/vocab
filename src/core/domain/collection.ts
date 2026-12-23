@@ -53,4 +53,8 @@ export interface CommunityPack {
   created_at: string;
   updated_at: string;
   items: CommunityPackItemSnapshot[];
+  /** Total item count reported by lightweight summary query before items are lazy-loaded. */
+  item_count?: number;
+  /** False when only pack metadata + count has been fetched and items will be loaded on demand. */
+  items_loaded?: boolean;
 }

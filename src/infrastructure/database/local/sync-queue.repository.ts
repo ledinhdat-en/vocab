@@ -50,6 +50,85 @@ export class SyncQueueRepository {
     return mutation;
   }
 
+  /**
+   * Batch-enqueues many mutations inside a single IndexedDB bulkPut transaction,
+   * deduplicating pending non-log mutations by (entity_type, entity_id).
+   */
+  async enqueueBatch(
+    entries: {
+      entity_type: MutationEntityType;
+      entity_id: string;
+      operation: MutationOperation;
+      payload: Record<string, unknown>;
+    }[]
+  ): Promise<void> {
+    if (!entries.length) return;
+    const now = new Date().toISOString();
+    const existingAll = await this.database.pending_mutations.toArray();
+    const pendingByKey = new Map<string, PendingMutation>();
+    for (const m of existingAll) {
+      if (m.status === 'pending' && m.entity_type !== 'log') {
+        pendingByKey.set(`${m.entity_type}::${m.entity_id}`, m);
+      }
+    }
+
+    const toPut: PendingMutation[] = [];
+    const batchByKey = new Map<string, PendingMutation>();
+
+    for (const params of entries) {
+      if (params.entity_type === 'log') {
+        toPut.push({
+          id: uid('mut'),
+          entity_type: params.entity_type,
+          entity_id: params.entity_id,
+          operation: params.operation,
+          payload: params.payload,
+          status: 'pending',
+          retry_count: 0,
+          last_error: null,
+          next_retry_at: now,
+          created_at: now,
+          updated_at: now,
+        });
+        continue;
+      }
+
+      const key = `${params.entity_type}::${params.entity_id}`;
+      const existing = batchByKey.get(key) || pendingByKey.get(key);
+      if (existing) {
+        const updated: PendingMutation = {
+          ...existing,
+          operation: params.operation,
+          payload: params.payload,
+          updated_at: now,
+        };
+        batchByKey.set(key, updated);
+      } else {
+        batchByKey.set(key, {
+          id: uid('mut'),
+          entity_type: params.entity_type,
+          entity_id: params.entity_id,
+          operation: params.operation,
+          payload: params.payload,
+          status: 'pending',
+          retry_count: 0,
+          last_error: null,
+          next_retry_at: now,
+          created_at: now,
+          updated_at: now,
+        });
+      }
+    }
+
+    for (const m of batchByKey.values()) {
+      toPut.push(m);
+    }
+
+    if (toPut.length) {
+      await this.database.pending_mutations.bulkPut(toPut);
+    }
+  }
+
   async getAll(): Promise<PendingMutation[]> {
     return this.database.pending_mutations.orderBy('created_at').toArray();
   }
@@ -76,6 +155,36 @@ export class SyncQueueRepository {
 
   async remove(id: string): Promise<void> {
     await this.database.pending_mutations.delete(id);
+  }
+
+  async removeMany(ids: string[]): Promise<void> {
+    if (!ids.length) return;
+    await this.database.pending_mutations.bulkDelete(ids);
+  }
+
+  async markRetryMany(ids: string[], errorMessage: string, fatal = false): Promise<void> {
+    if (!ids.length) return;
+    const rows = await this.database.pending_mutations.bulkGet(ids);
+    const now = Date.now();
+    const nowIso = new Date(now).toISOString();
+    const updates: PendingMutation[] = [];
+    for (const m of rows) {
+      if (!m) continue;
+      const retryCount = m.retry_count + 1;
+      const exhausted = fatal || retryCount >= MAX_SYNC_RETRIES;
+      const delayMs = Math.min(5 * 60 * 1000, 1000 * Math.pow(2, retryCount));
+      updates.push({
+        ...m,
+        retry_count: retryCount,
+        status: exhausted ? 'needs_attention' : 'failed',
+        last_error: errorMessage,
+        next_retry_at: new Date(now + delayMs).toISOString(),
+        updated_at: nowIso,
+      });
+    }
+    if (updates.length) {
+      await this.database.pending_mutations.bulkPut(updates);
+    }
   }
 
   async markRetry(id: string, errorMessage: string, fatal = false): Promise<PendingMutation | null> {

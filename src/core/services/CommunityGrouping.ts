@@ -66,6 +66,13 @@ export interface CommunitySeries {
   published_at: string;
   sections: CommunityPack[];
   allItems: CommunityPackItemSnapshot[];
+  totalCount: number;
+  allLoaded: boolean;
+}
+
+export function getPackItemCount(pack: CommunityPack): number {
+  if (pack.items.length > 0) return pack.items.length;
+  return typeof pack.item_count === 'number' ? pack.item_count : 0;
 }
 
 export interface CommunityPackEntry {
@@ -171,10 +178,18 @@ export function groupCommunityPacks(
 
     if (sections.length === 0) continue;
 
-    // Deduplicate combined list across sections while preserving reading order
+    // Deduplicate combined list across loaded sections while preserving reading order
     const seen = new Set<string>();
     const allItems: CommunityPackItemSnapshot[] = [];
+    let allLoaded = true;
+    let sumCount = 0;
+
     for (const section of sections) {
+      sumCount += getPackItemCount(section);
+      if (section.items_loaded === false) {
+        allLoaded = false;
+        continue;
+      }
       for (const snap of section.items) {
         const key = normalizeAnswer(snap.term);
         if (!key || seen.has(key)) continue;
@@ -182,6 +197,8 @@ export function groupCommunityPacks(
         allItems.push(snap);
       }
     }
+
+    const totalCount = allLoaded ? allItems.length : sumCount;
 
     const latestPublished = [...bucket.categories, ...bucket.combined].reduce(
       (max, p) => (p.published_at > max ? p.published_at : max),
@@ -204,6 +221,8 @@ export function groupCommunityPacks(
       published_at: latestPublished,
       sections,
       allItems,
+      totalCount,
+      allLoaded,
     });
   }
 
