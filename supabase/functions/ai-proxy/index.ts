@@ -68,7 +68,7 @@ Deno.serve(async (req) => {
   const taskType = String(payload.task_type || 'general').slice(0, 60);
   const model = ALLOWED_MODELS.has(requestedModel) ? requestedModel : 'gemini-3.8-flash';
 
-  if (!prompt || prompt.length > MAX_PROMPT_CHARS || system.length > 4000) {
+  if (!prompt || prompt.length > MAX_PROMPT_CHARS || system.length > 12000) {
     return json(400, { ok: false, error: 'Prompt missing or exceeds server size limit.' });
   }
 
