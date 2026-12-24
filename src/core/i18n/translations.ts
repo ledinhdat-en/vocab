@@ -240,6 +240,8 @@ export const TRANSLATIONS = {
       activePoolBacklog: 'Từ mới chờ',
       activePoolKnown: 'Đã nhớ',
       activePoolFullHint: 'Vùng học đã đầy — hệ thống tự khóa cụm {cap} từ gần thuộc nhất để lặp liên tục tới khi lên Đã nhớ rồi mới cuốn tiếp.',
+      choiceOnlyToggle: 'Chỉ 4 đáp án (6 kiểu bài)',
+      choiceOnlyHint: 'Không cần gõ — xoay vòng 6 kiểu trắc nghiệm: Anh → Việt, Việt → Anh, Nghe → Chọn từ, Định nghĩa EN → EN, Điền ngữ cảnh và Collocation.',
     },
     vocabulary: {
       tabs: {
@@ -596,6 +598,8 @@ export const TRANSLATIONS = {
       questionsPerSession: 'Số câu mỗi phiên',
       activeLearningCap: 'Giới hạn từ đang học cùng lúc',
       activeLearningCapHint: 'Khóa vùng học để không bị ngợp khi nạp nhiều từ; hễ thuộc 1 từ sẽ tự mở thêm 1 từ mới.',
+      choiceOnlyLabel: 'Chỉ dùng trắc nghiệm 4 đáp án (không cần gõ)',
+      choiceOnlyDesc: 'Biến cả 6 dạng bài thành 4 lựa chọn đa dạng: Anh → Việt, Việt → Anh, Nghe → Chọn từ, Định nghĩa EN → EN, Điền ngữ cảnh và Collocation.',
       timerPreset: 'Chế độ đồng hồ',
       timerRelaxed: 'Thư giãn (không giới hạn)',
       timerNormal: 'Bình thường (theo dạng bài)',
@@ -881,6 +885,8 @@ export const TRANSLATIONS = {
       activePoolBacklog: 'New backlog',
       activePoolKnown: 'Mastered',
       activePoolFullHint: 'Active window full — locking onto a focused cohort of {cap} closest-to-mastery words until they graduate.',
+      choiceOnlyToggle: '4-choice only (6 styles)',
+      choiceOnlyHint: 'Zero typing — rotates 6 multiple-choice styles: EN → VI, VI → EN, Audio → Word, EN → EN Definition, Context Cloze, and Collocation.',
     },
     vocabulary: {
       tabs: {
@@ -1237,6 +1243,8 @@ export const TRANSLATIONS = {
       questionsPerSession: 'Questions per session',
       activeLearningCap: 'Active learning window cap',
       activeLearningCapHint: 'Prevents new-word overload when importing thousands of words; mastering a word unlocks a new one.',
+      choiceOnlyLabel: '4-choice only mode (zero typing)',
+      choiceOnlyDesc: 'Converts all 6 skills into varied 4-option choices: EN → VI, VI → EN, Audio → Word, EN → EN Definition, Context Cloze, and Collocation.',
       timerPreset: 'Timer preset',
       timerRelaxed: 'Relaxed (unlimited)',
       timerNormal: 'Normal (per mode)',

@@ -1,30 +1,101 @@
-import type { PracticeMode, PracticeQuestion } from '@/core/domain/practice';
+import type { PracticeMode, PracticeQuestion, QuestionOption } from '@/core/domain/practice';
 import type { VocabularyItem } from '@/core/domain/vocabulary';
+import { normalizeAnswer } from '@/core/utils/normalize';
+
+const FALLBACK_TERMS = ['mitigate', 'substantial', 'resilient', 'coherent', 'pragmatic', 'catalyst'];
+const FALLBACK_MEANINGS = [
+  'tăng cường, củng cố',
+  'phân biệt, nhận diện',
+  'duy trì ổn định',
+  'trì hoãn, kéo dài',
+];
+
+function primaryPos(pos?: string): string {
+  return String(pos || '')
+    .toLowerCase()
+    .split(/[/,|]/)[0]!
+    .trim();
+}
+
+function buildTermOptions(
+  correctText: string,
+  item: VocabularyItem,
+  allItems: VocabularyItem[],
+  rng: () => number
+): QuestionOption[] {
+  const correctNorm = normalizeAnswer(correctText);
+  const itemPos = primaryPos(item.pos);
+  const pool = allItems.filter(
+    (o) => !o.deleted_at && o.id !== item.id && normalizeAnswer(o.term) !== correctNorm
+  );
+
+  // Prefer same part-of-speech distractors so grammar doesn't give away the answer
+  const samePos = itemPos
+    ? pool.filter((o) => primaryPos(o.pos) === itemPos).sort(() => rng() - 0.5)
+    : [];
+  const otherPos = pool
+    .filter((o) => !itemPos || primaryPos(o.pos) !== itemPos)
+    .sort(() => rng() - 0.5);
+
+  const distractors: string[] = [];
+  const seen = new Set<string>([correctNorm]);
+  for (const cand of [...samePos, ...otherPos]) {
+    if (distractors.length >= 3) break;
+    const norm = normalizeAnswer(cand.term);
+    if (!norm || seen.has(norm)) continue;
+    seen.add(norm);
+    distractors.push(cand.term);
+  }
+  for (const fb of FALLBACK_TERMS) {
+    if (distractors.length >= 3) break;
+    const norm = normalizeAnswer(fb);
+    if (seen.has(norm)) continue;
+    seen.add(norm);
+    distractors.push(fb);
+  }
+
+  return [
+    { text: correctText, isCorrect: true },
+    ...distractors.slice(0, 3).map((text) => ({ text, isCorrect: false })),
+  ].sort(() => rng() - 0.5);
+}
 
 /**
- * Pure TypeScript port of LexiFlow v1 QuestionGenerator.
- * Preserves all 6 exercise modes verbatim (P0 requirement).
+ * Pure TypeScript QuestionGenerator.
+ * Supports both classic 6-mode (choice + typing) and 6-variety Choice-Only mode
+ * (100% 4-option multiple choice across EN→VI, VI→EN, Audio→EN, EN→EN Definition, Context Cloze, and Collocation).
  */
 export const QuestionGenerator = {
   generate(
     itemId: string,
     mode: PracticeMode,
     allItems: VocabularyItem[],
-    rng: () => number = Math.random
+    rng: () => number = Math.random,
+    opts?: { choiceOnly?: boolean }
   ): PracticeQuestion | null {
     const item = allItems.find((i) => !i.deleted_at && i.id === itemId);
     if (!item) return null;
+    const choiceOnly = Boolean(opts?.choiceOnly);
+
     switch (mode) {
       case 'multiple_choice':
         return this.makeMultipleChoice(item, allItems, rng);
       case 'active_recall':
-        return this.makeActiveRecall(item);
+        return choiceOnly
+          ? this.makeReverseChoice(item, allItems, rng)
+          : this.makeActiveRecall(item);
       case 'listening':
-        return this.makeListening(item);
+        return choiceOnly
+          ? this.makeListeningChoice(item, allItems, rng)
+          : this.makeListening(item);
       case 'missing_letters':
-        return this.makeMissingLetters(item);
+        return choiceOnly
+          ? this.makeDefinitionChoice(item, allItems, rng)
+          : this.makeMissingLetters(item);
       case 'context':
-        return this.makeContext(item);
+        return choiceOnly
+          ? this.makeContextChoice(item, allItems, rng)
+          : this.makeContext(item);
       case 'collocation':
         return this.makeCollocation(item, allItems, rng);
       default:
@@ -38,24 +109,34 @@ export const QuestionGenerator = {
     rng: () => number = Math.random
   ): PracticeQuestion {
     const correctText = item.meanings_vi.join(', ');
-    const distractors = allItems
-      .filter((o) => !o.deleted_at && o.id !== item.id && o.meanings_vi?.length)
-      .sort(() => rng() - 0.5)
-      .slice(0, 3)
-      .map((o) => o.meanings_vi.join(', '));
-    const fallbacks = [
-      'tăng cường, củng cố',
-      'phân biệt, nhận diện',
-      'duy trì ổn định',
-      'trì hoãn, kéo dài',
-    ];
-    while (distractors.length < 3) {
-      const fb = fallbacks[distractors.length] || 'mở rộng phạm vi';
-      distractors.push(fb === correctText ? 'mở rộng phạm vi' : fb);
+    const itemPos = primaryPos(item.pos);
+    const pool = allItems.filter((o) => !o.deleted_at && o.id !== item.id && o.meanings_vi?.length);
+    const samePos = itemPos
+      ? pool.filter((o) => primaryPos(o.pos) === itemPos).sort(() => rng() - 0.5)
+      : [];
+    const otherPos = pool
+      .filter((o) => !itemPos || primaryPos(o.pos) !== itemPos)
+      .sort(() => rng() - 0.5);
+
+    const distractors: string[] = [];
+    const seen = new Set<string>([correctText.toLowerCase()]);
+    for (const o of [...samePos, ...otherPos]) {
+      if (distractors.length >= 3) break;
+      const m = o.meanings_vi.join(', ');
+      if (!m || seen.has(m.toLowerCase())) continue;
+      seen.add(m.toLowerCase());
+      distractors.push(m);
     }
+    for (const fb of FALLBACK_MEANINGS) {
+      if (distractors.length >= 3) break;
+      if (seen.has(fb.toLowerCase())) continue;
+      seen.add(fb.toLowerCase());
+      distractors.push(fb);
+    }
+
     const options = [
       { text: correctText, isCorrect: true },
-      ...distractors.map((t) => ({ text: t, isCorrect: false })),
+      ...distractors.slice(0, 3).map((t) => ({ text: t, isCorrect: false })),
     ].sort(() => rng() - 0.5);
 
     return {
@@ -64,6 +145,94 @@ export const QuestionGenerator = {
       promptTitle: item.term,
       promptSub: [item.ipa, item.pos].filter(Boolean).join(' · '),
       options,
+    };
+  },
+
+  /** VI → EN 4-option choice (reverse recall without typing) */
+  makeReverseChoice(
+    item: VocabularyItem,
+    allItems: VocabularyItem[],
+    rng: () => number = Math.random
+  ): PracticeQuestion {
+    return {
+      mode: 'active_recall',
+      item,
+      variantLabel: 'Việt → Anh',
+      promptTitle: item.meanings_vi.join(' / '),
+      promptSub: [item.pos, item.sense_label].filter(Boolean).join(' · '),
+      options: buildTermOptions(item.term, item, allItems, rng),
+    };
+  },
+
+  /** Audio → EN 4-option choice (listening recognition without typing) */
+  makeListeningChoice(
+    item: VocabularyItem,
+    allItems: VocabularyItem[],
+    rng: () => number = Math.random
+  ): PracticeQuestion {
+    return {
+      mode: 'listening',
+      item,
+      variantLabel: 'Nghe → Chọn từ',
+      promptTitle: 'Nghe phát âm & chọn từ đúng',
+      promptSub: item.pos
+        ? `Loại từ: ${item.pos} · Nhấn Space để nghe lại`
+        : 'Nhấn Space để nghe lại · Shift + Space để nghe chậm',
+      options: buildTermOptions(item.term, item, allItems, rng),
+    };
+  },
+
+  /** EN → EN Definition (or Synonym / Masked fallback) 4-option choice */
+  makeDefinitionChoice(
+    item: VocabularyItem,
+    allItems: VocabularyItem[],
+    rng: () => number = Math.random
+  ): PracticeQuestion {
+    const def = (item.definition_en || '').trim();
+    const hasDef = def.length >= 12 && !def.toLowerCase().includes(item.term.toLowerCase());
+    if (hasDef) {
+      return {
+        mode: 'missing_letters',
+        item,
+        variantLabel: 'Định nghĩa EN → EN',
+        promptTitle: def,
+        promptSub: item.pos ? `Chọn từ khớp định nghĩa (${item.pos})` : 'Chọn từ khớp định nghĩa tiếng Anh',
+        options: buildTermOptions(item.term, item, allItems, rng),
+      };
+    }
+
+    if (item.synonyms && item.synonyms.length > 0) {
+      return {
+        mode: 'missing_letters',
+        item,
+        variantLabel: 'Đồng nghĩa',
+        promptTitle: item.synonyms.slice(0, 3).join(', '),
+        promptSub: `Chọn từ đồng nghĩa${item.pos ? ` (${item.pos})` : ''}`,
+        options: buildTermOptions(item.term, item, allItems, rng),
+      };
+    }
+
+    return this.makeReverseChoice(item, allItems, rng);
+  },
+
+  /** Context sentence cloze with 4 term choices (IELTS Reading style, no typing) */
+  makeContextChoice(
+    item: VocabularyItem,
+    allItems: VocabularyItem[],
+    rng: () => number = Math.random
+  ): PracticeQuestion {
+    const base = this.makeContext(item);
+    if (base.mode !== 'context') {
+      return this.makeReverseChoice(item, allItems, rng);
+    }
+    const targetSurface = base.accepted?.[0] || item.term;
+    return {
+      mode: 'context',
+      item,
+      variantLabel: 'Điền ngữ cảnh',
+      promptTitle: base.promptTitle,
+      promptSub: base.promptSub,
+      options: buildTermOptions(targetSurface, item, allItems, rng),
     };
   },
 

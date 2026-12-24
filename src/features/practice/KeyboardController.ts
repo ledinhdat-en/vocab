@@ -3,6 +3,8 @@ import { MODES_META, type PracticeMode } from '@/core/domain/practice';
 export interface PracticeKeyHandlerOptions {
   phase: 'idle' | 'answering' | 'feedback';
   mode: PracticeMode;
+  /** Override choice detection when a normally-input mode is rendered as 4-option choice. */
+  isChoice?: boolean;
   modalOpen: boolean;
   onChoice: (index: number) => void;
   onSubmitText: () => void;
@@ -49,7 +51,7 @@ export function handlePracticeKeyDown(e: KeyboardEvent, opts: PracticeKeyHandler
     return;
   }
 
-  const isChoice = MODES_META[opts.mode].type === 'choice';
+  const isChoice = opts.isChoice ?? MODES_META[opts.mode].type === 'choice';
 
   if (opts.phase === 'answering') {
     if (isChoice && !isTyping && ['1', '2', '3', '4'].includes(e.key)) {

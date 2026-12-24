@@ -363,6 +363,20 @@ export function SettingsPage() {
                   </Select>
                 </label>
               </div>
+              <label className="flex items-start gap-2.5 pt-2 cursor-pointer text-sm">
+                <input
+                  type="checkbox"
+                  checked={settings.choiceOnlyMode !== false}
+                  onChange={(e) => updateSetting('choiceOnlyMode', e.target.checked)}
+                  className="mt-0.5 rounded accent-primary"
+                />
+                <span className="space-y-0.5">
+                  <span className="block font-medium text-text-primary">{t.settings.choiceOnlyLabel}</span>
+                  <span className="block text-xs text-text-secondary leading-relaxed">
+                    {t.settings.choiceOnlyDesc}
+                  </span>
+                </span>
+              </label>
             </section>
           ) : null}
 

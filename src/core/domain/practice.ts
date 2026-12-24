@@ -93,6 +93,8 @@ export interface PracticeQuestion {
   item: VocabularyItem;
   promptTitle: string;
   promptSub: string;
+  /** Optional pill label for varied 4-choice drills (e.g. EN → EN, VI → EN, Context). */
+  variantLabel?: string;
   options?: QuestionOption[];
   accepted?: string[];
 }

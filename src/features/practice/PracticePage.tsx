@@ -139,6 +139,7 @@ export function PracticePage() {
       handlePracticeKeyDown(e, {
         phase,
         mode: currentQuestion.mode,
+        isChoice: Boolean(currentQuestion.options && currentQuestion.options.length > 0),
         modalOpen:
           commandPaletteOpen || quickAddOpen || Boolean(detailItemId) || confirmDeleteWord,
         onChoice: (idx) => submitChoice(idx),
@@ -241,7 +242,8 @@ export function PracticePage() {
     const meta = MODES_META[currentQuestion.mode];
     const currentNum = phase === 'feedback' ? session.index : session.index + 1;
     const progressPct = Math.round((currentNum / session.queue.length) * 100);
-    const isChoice = meta.type === 'choice';
+    const isChoice = Boolean(currentQuestion.options && currentQuestion.options.length > 0);
+    const isLongPrompt = currentQuestion.promptTitle.length > 42;
 
     const handleExplainMistake = async () => {
       if (!lastResult) return;
@@ -297,7 +299,9 @@ export function PracticePage() {
               <X className="w-4 h-4" />
               <span>{t.practice.exit}</span>
             </Button>
-            <Badge tone="primary">{t.modes[currentQuestion.mode].label}</Badge>
+            <Badge tone="primary">
+              {currentQuestion.variantLabel || t.modes[currentQuestion.mode].label}
+            </Badge>
             <span className="font-mono text-text-secondary shrink-0">
               {String(currentNum).padStart(2, '0')}/{String(session.queue.length).padStart(2, '0')}
             </span>
@@ -352,11 +356,15 @@ export function PracticePage() {
         {/* Centered Zen question area */}
         <div className="flex-1 flex flex-col justify-center max-w-xl w-full mx-auto px-4 py-5 sm:py-8 space-y-6 sm:space-y-8">
           <div className="text-center space-y-2.5 sm:space-y-3">
-            {!(currentQuestion.mode === 'missing_letters' && useTiles && phase === 'answering') ? (
+            {!(currentQuestion.mode === 'missing_letters' && !isChoice && useTiles && phase === 'answering') ? (
               <div className="flex items-center justify-center gap-2.5 sm:gap-3 flex-wrap">
                 <h2
-                  className={`text-2xl sm:text-4xl font-semibold tracking-tight leading-snug text-text-primary break-words max-w-full ${
-                    currentQuestion.mode === 'missing_letters' ? 'font-mono tracking-wider sm:tracking-widest' : ''
+                  className={`${
+                    isLongPrompt ? 'text-lg sm:text-2xl' : 'text-2xl sm:text-4xl'
+                  } font-semibold tracking-tight leading-snug text-text-primary break-words max-w-full ${
+                    currentQuestion.mode === 'missing_letters' && !isChoice
+                      ? 'font-mono tracking-wider sm:tracking-widest'
+                      : ''
                   }`}
                 >
                   {currentQuestion.promptTitle}
@@ -394,6 +402,25 @@ export function PracticePage() {
           {/* Choices or Input */}
           {isChoice && currentQuestion.options ? (
             <div className="space-y-2.5">
+              {currentQuestion.mode === 'listening' && phase === 'answering' ? (
+                <div className="flex justify-center gap-2 pb-1">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => AudioEngine.speak(currentQuestion.item.term, false, settings.speechRate)}
+                  >
+                    <Volume2 className="w-3.5 h-3.5" />
+                    {t.practice.listen}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => AudioEngine.speak(currentQuestion.item.term, true, settings.speechRate)}
+                  >
+                    {t.practice.listenSlow}
+                  </Button>
+                </div>
+              ) : null}
               {currentQuestion.options.map((opt, idx) => {
                 let style =
                   'bg-surface border-border hover:border-primary/60 text-text-primary';
@@ -761,24 +788,38 @@ export function PracticePage() {
                     : t.practice.activePoolDesc}
                 </p>
               </div>
-              <div className="flex items-center gap-1 shrink-0">
-                {[15, 25, 40, 60].map((capOpt) => {
-                  const active = (settings.activeLearningCap || 25) === capOpt;
-                  return (
-                    <button
-                      key={capOpt}
-                      type="button"
-                      onClick={() => updateSetting('activeLearningCap', capOpt)}
-                      className={`px-2.5 py-1 rounded-[8px] text-xs font-mono font-medium border transition-ui ${
-                        active
-                          ? 'bg-primary-soft border-primary/40 text-primary'
-                          : 'bg-surface-secondary/60 border-border text-text-secondary hover:text-text-primary'
-                      }`}
-                    >
-                      {capOpt}
-                    </button>
-                  );
-                })}
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => updateSetting('choiceOnlyMode', !(settings.choiceOnlyMode !== false))}
+                  title={t.practice.choiceOnlyHint}
+                  className={`px-2.5 py-1 rounded-[8px] text-xs font-medium border transition-ui ${
+                    settings.choiceOnlyMode !== false
+                      ? 'bg-primary-soft border-primary/40 text-primary'
+                      : 'bg-surface-secondary/60 border-border text-text-secondary hover:text-text-primary'
+                  }`}
+                >
+                  {t.practice.choiceOnlyToggle}
+                </button>
+                <div className="flex items-center gap-1">
+                  {[15, 25, 40, 60].map((capOpt) => {
+                    const active = (settings.activeLearningCap || 25) === capOpt;
+                    return (
+                      <button
+                        key={capOpt}
+                        type="button"
+                        onClick={() => updateSetting('activeLearningCap', capOpt)}
+                        className={`px-2.5 py-1 rounded-[8px] text-xs font-mono font-medium border transition-ui ${
+                          active
+                            ? 'bg-primary-soft border-primary/40 text-primary'
+                            : 'bg-surface-secondary/60 border-border text-text-secondary hover:text-text-primary'
+                        }`}
+                      >
+                        {capOpt}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           </div>

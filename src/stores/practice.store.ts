@@ -189,7 +189,9 @@ export const usePracticeStore = create<PracticeState>((set, get) => ({
       return;
     }
 
-    const q = getQuestionForSession(session, app.items);
+    const q = getQuestionForSession(session, app.items, {
+      choiceOnly: app.settings.choiceOnlyMode !== false,
+    });
     if (!q) {
       const skipped: PracticeSession = { ...session, index: session.index + 1 };
       set({ session: skipped });

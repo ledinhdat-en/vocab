@@ -11,6 +11,8 @@ export interface UserSettings {
   dailyGoal: number;
   /** Max concurrent words in `learning` status before new words are admitted. */
   activeLearningCap: number;
+  /** When true, converts all 6 exercise skills into 4-option multiple choice (no typing). */
+  choiceOnlyMode: boolean;
   practiceMode: 'adaptive' | PracticeMode;
   soundEffects: boolean;
   autoPlayAudio: boolean;
@@ -24,6 +26,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   questionsPerSession: 15,
   dailyGoal: 20,
   activeLearningCap: 25,
+  choiceOnlyMode: true,
   practiceMode: 'adaptive',
   soundEffects: true,
   autoPlayAudio: true,

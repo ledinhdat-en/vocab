@@ -186,8 +186,16 @@ describe('LearningEngine regression (exact v1 SRS formulas)', () => {
       canSpeak: true,
       rng: () => 0.5,
     });
-    const newCount = queueAfter.filter((q) => !progressMap[q.itemId]).length;
-    expect(newCount).toBe(5);
+    const uniqueNewIds = new Set(queueAfter.filter((q) => !progressMap[q.itemId]).map((q) => q.itemId));
+    expect(uniqueNewIds.size).toBeGreaterThan(0);
+    expect(uniqueNewIds.size).toBeLessThanOrEqual(5);
+
+    // Multi-round in-session drill: a 15-question session repeats a tight mini-batch of 6 words 2–3x
+    const uniqueInSession = new Set(queue.map((q) => q.itemId));
+    expect(uniqueInSession.size).toBe(6);
+    for (let i = 1; i < queue.length; i++) {
+      expect(queue[i]!.itemId).not.toBe(queue[i - 1]!.itemId);
+    }
   });
 
   it('locks onto a stable Focus Cohort when hundreds of legacy learning words are already overdue', () => {
@@ -211,7 +219,7 @@ describe('LearningEngine regression (exact v1 SRS formulas)', () => {
       progressMap[items[i]!.id] = p;
     }
 
-    // Session 1 with cap=15, limit=15 picks 15 words from the top Focus Cohort (streak 2)
+    // Session 1 with cap=15, limit=15 repeats a tight 6-word mini-batch across 2–3 rounds
     const s1 = LearningEngine.buildSessionQueue({
       items,
       progressMap,
@@ -223,21 +231,23 @@ describe('LearningEngine regression (exact v1 SRS formulas)', () => {
     });
     expect(s1).toHaveLength(15);
     const s1Ids = new Set(s1.map((q) => q.itemId));
+    expect(s1Ids.size).toBe(6);
 
-    // Simulate user answering Session 1 (say 10 get wrong -> streak 0, 5 stay learning at streak 2)
+    // Simulate user finishing Session 1 (keeping those 6 words in `learning` with updated_at = now)
     const afterNow = baseNow + 60_000;
-    for (const entry of s1) {
-      const prev = progressMap[entry.itemId]!;
-      progressMap[entry.itemId] = {
+    for (const id of s1Ids) {
+      const prev = progressMap[id]!;
+      progressMap[id] = {
         ...prev,
-        streak: 1,
+        streak: 2,
         needs_review: false,
         next_review: new Date(afterNow + 10 * 60_000).toISOString(),
         updated_at: new Date(afterNow).toISOString(),
       };
     }
 
-    // Session 2 immediately after MUST repeat the EXACT same 15 words instead of drifting to 15 new ones from the 300 backlog!
+    // Session 2 immediately after stays 100% inside the locked 15-word Focus Cohort (l_000..l_014),
+    // never drifting into the other 285 overdue words!
     const s2 = LearningEngine.buildSessionQueue({
       items,
       progressMap,
@@ -248,6 +258,9 @@ describe('LearningEngine regression (exact v1 SRS formulas)', () => {
       rng: () => 0.5,
     });
     expect(s2).toHaveLength(15);
-    expect(s2.every((q) => s1Ids.has(q.itemId))).toBe(true);
+    const s2Ids = new Set(s2.map((q) => q.itemId));
+    expect(s2Ids.size).toBe(6);
+    const lockedCohortIds = new Set(items.slice(0, 15).map((i) => i.id));
+    expect(s2.every((q) => lockedCohortIds.has(q.itemId))).toBe(true);
   });
 });

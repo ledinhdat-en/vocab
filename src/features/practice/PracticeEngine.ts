@@ -56,10 +56,11 @@ export function evaluateTextAnswer(question: PracticeQuestion, rawInput: string)
 
 export function getQuestionForSession(
   session: PracticeSession,
-  items: VocabularyItem[]
+  items: VocabularyItem[],
+  opts?: { choiceOnly?: boolean }
 ): PracticeQuestion | null {
   if (session.completed || session.index >= session.queue.length) return null;
   const entry = session.queue[session.index];
   if (!entry) return null;
-  return QuestionGenerator.generate(entry.itemId, entry.mode, items);
+  return QuestionGenerator.generate(entry.itemId, entry.mode, items, Math.random, opts);
 }

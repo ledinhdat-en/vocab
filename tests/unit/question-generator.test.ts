@@ -43,4 +43,40 @@ describe('QuestionGenerator & PracticeEngine', () => {
     expect(session!.status).toBe('active');
     expect(session!.completed).toBe(false);
   });
+
+  it('converts all 6 skills into varied 4-option choice questions when choiceOnly is enabled', () => {
+    const modes = [
+      'multiple_choice',
+      'active_recall',
+      'listening',
+      'missing_letters',
+      'context',
+      'collocation',
+    ] as const;
+
+    const generated = modes.map(
+      (m) => QuestionGenerator.generate(item.id, m, STARTER_ITEMS, () => 0.4, { choiceOnly: true })!
+    );
+
+    for (const q of generated) {
+      expect(q.options).toHaveLength(4);
+      expect(q.options?.filter((o) => o.isCorrect)).toHaveLength(1);
+    }
+
+    // Reverse VI->EN
+    expect(generated[1]!.variantLabel).toBe('Việt → Anh');
+    expect(generated[1]!.promptTitle).toContain('giảm nhẹ');
+    expect(generated[1]!.options?.some((o) => o.isCorrect && o.text === item.term)).toBe(true);
+
+    // Listening 4-choice
+    expect(generated[2]!.variantLabel).toBe('Nghe → Chọn từ');
+
+    // EN->EN definition 4-choice
+    expect(generated[3]!.variantLabel).toBe('Định nghĩa EN → EN');
+    expect(generated[3]!.promptTitle).toBe(item.definition_en);
+
+    // Context cloze 4-choice
+    expect(generated[4]!.variantLabel).toBe('Điền ngữ cảnh');
+    expect(generated[4]!.promptTitle).toContain('________');
+  });
 });

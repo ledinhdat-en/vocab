@@ -206,7 +206,7 @@ export const LearningEngine = {
     progressMap: Record<string, UserProgress>,
     lastMode: PracticeMode | null = null,
     usedCounts: Partial<Record<PracticeMode, number>> = {},
-    opts?: { canSpeak?: boolean; rng?: () => number; allowedModes?: PracticeMode[] }
+    opts?: { canSpeak?: boolean; rng?: () => number; allowedModes?: PracticeMode[]; roundIndex?: number }
   ): PracticeMode {
     const rng = opts?.rng ?? Math.random;
     let eligible = this.getEligibleModes(item, { canSpeak: opts?.canSpeak });
@@ -217,8 +217,9 @@ export const LearningEngine = {
 
     const p = progressMap[item.id] ?? createEmptyProgress(item.id);
     const totalAttempts = (p.correct || 0) + (p.wrong || 0);
-    // Any new / never-studied word automatically starts with 4-option multiple choice
-    if ((p.status === 'new' || totalAttempts === 0) && eligible.includes('multiple_choice')) {
+    // Round 0 of any new / never-studied word starts with 4-option multiple choice;
+    // subsequent rounds in the same session escalate to active recall / listening / context!
+    if ((opts?.roundIndex ?? 0) === 0 && (p.status === 'new' || totalAttempts === 0) && eligible.includes('multiple_choice')) {
       return 'multiple_choice';
     }
 
@@ -457,39 +458,86 @@ export const LearningEngine = {
         }
       }
 
-      // Lightly shuffle the selected slice so questions don't feel mechanically sorted
-      pool = shuffle(pool.slice(0, maxQ));
+      // Keep priority order before slicing the mini-batch for multi-round repetition
+      pool = pool.slice(0, maxQ);
     }
 
     if (!pool.length) return [];
 
-    const selected = pool.slice(0, maxQ);
+    // Multi-round in-session drill:
+    // For sessions of 9+ questions, pick a tight mini-batch (~maxQ / 2.5 words, e.g. 6 words for 15 Qs)
+    // and repeat them across 2–3 interleaved rounds inside the SAME session so every word is
+    // actually reinforced 2–3x immediately (no back-to-back duplicate).
+    const useMultiRound = maxQ >= 9 && pool.length >= 2;
+    const selected: { item: VocabularyItem; roundIndex: number }[] = [];
+
+    if (useMultiRound) {
+      const batchSize = Math.max(4, Math.min(pool.length, Math.round(maxQ / 2.5)));
+      const miniBatch = pool.slice(0, batchSize);
+      // Order mini-batch by lowest streak / needs_review first so harder words get the extra 3rd rep
+      const byNeed = [...miniBatch].sort((a, b) => {
+        const pa = params.progressMap[a.id];
+        const pb = params.progressMap[b.id];
+        const fa = pa?.needs_review ? 1 : 0;
+        const fb = pb?.needs_review ? 1 : 0;
+        if (fa !== fb) return fb - fa;
+        return (pa?.streak || 0) - (pb?.streak || 0);
+      });
+
+      let round = 0;
+      while (selected.length < maxQ) {
+        const source = round === 0 ? shuffle(miniBatch) : round === 1 ? shuffle(miniBatch) : byNeed;
+        // Avoid immediate back-to-back repeat across round boundary
+        if (
+          selected.length > 0 &&
+          source.length > 1 &&
+          source[0]!.id === selected[selected.length - 1]!.item.id
+        ) {
+          source.push(source.shift()!);
+        }
+        for (const item of source) {
+          if (selected.length >= maxQ) break;
+          selected.push({ item, roundIndex: round });
+        }
+        round += 1;
+      }
+    } else {
+      for (const item of shuffle(pool.slice(0, maxQ))) {
+        selected.push({ item, roundIndex: 0 });
+      }
+    }
+
     const queue: PracticeSessionQueueEntry[] = [];
     const usedCounts: Partial<Record<PracticeMode, number>> = {};
+    const lastModeByItem = new Map<string, PracticeMode>();
     let lastMode: PracticeMode | null = null;
 
     const customModes = params.customConfig?.modes;
 
-    for (const item of selected) {
+    for (const { item, roundIndex } of selected) {
+      const prevModeForItem = lastModeByItem.get(item.id) ?? lastMode;
       let mode: PracticeMode;
       if (customModes && customModes.length === 1) {
         mode = customModes[0]!;
       } else if (customModes && customModes.length > 1) {
-        mode = this.selectAdaptiveMode(item, params.progressMap, lastMode, usedCounts, {
+        mode = this.selectAdaptiveMode(item, params.progressMap, prevModeForItem, usedCounts, {
           canSpeak: params.canSpeak,
           rng,
           allowedModes: customModes,
+          roundIndex,
         });
       } else if (practiceMode !== 'adaptive' && practiceMode in MODES_META) {
         mode = practiceMode as PracticeMode;
       } else {
-        mode = this.selectAdaptiveMode(item, params.progressMap, lastMode, usedCounts, {
+        mode = this.selectAdaptiveMode(item, params.progressMap, prevModeForItem, usedCounts, {
           canSpeak: params.canSpeak,
           rng,
+          roundIndex,
         });
       }
 
       usedCounts[mode] = (usedCounts[mode] || 0) + 1;
+      lastModeByItem.set(item.id, mode);
       lastMode = mode;
       queue.push({ itemId: item.id, mode });
     }
