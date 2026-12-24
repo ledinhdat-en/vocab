@@ -67,6 +67,7 @@ export function PracticePage() {
   const logs = useAppStore((s) => s.logs);
   const sessions = useAppStore((s) => s.sessions);
   const settings = useAppStore((s) => s.settings);
+  const updateSetting = useAppStore((s) => s.updateSetting);
   const getAIRuntimeConfig = useAppStore((s) => s.getAIRuntimeConfig);
 
   const commandPaletteOpen = useUIStore((s) => s.commandPaletteOpen);
@@ -170,6 +171,10 @@ export function PracticePage() {
   ]);
 
   const dueItems = useMemo(() => LearningEngine.getDueItems(items, progressMap), [items, progressMap]);
+  const poolStats = useMemo(
+    () => LearningEngine.getLearningPoolStats(items, progressMap, settings.activeLearningCap),
+    [items, progressMap, settings.activeLearningCap]
+  );
   const weakWords = useMemo(
     () => LearningEngine.getWeakWords(items, progressMap, logs),
     [items, progressMap, logs]
@@ -714,15 +719,68 @@ export function PracticePage() {
 
       {tab === 'adaptive' ? (
         <div className="space-y-6">
-          <div className="bg-surface border border-border rounded-card p-6 flex flex-wrap items-center justify-between gap-4">
-            <div className="space-y-1 max-w-xl">
-              <h2 className="text-lg font-semibold tracking-tight">{t.practice.adaptiveTitle}</h2>
-              <p className="text-sm text-text-secondary leading-relaxed">{t.practice.adaptiveDesc}</p>
+          <div className="bg-surface border border-border rounded-card p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-1 max-w-xl">
+                <h2 className="text-lg font-semibold tracking-tight">{t.practice.adaptiveTitle}</h2>
+                <p className="text-sm text-text-secondary leading-relaxed">{t.practice.adaptiveDesc}</p>
+              </div>
+              <Button size="lg" variant="primary" onClick={() => handleLaunch(null)}>
+                <Play className="w-4 h-4" />
+                {t.practice.startBtn} ({settings.questionsPerSession} {t.common.questions})
+              </Button>
             </div>
-            <Button size="lg" variant="primary" onClick={() => handleLaunch(null)}>
-              <Play className="w-4 h-4" />
-              {t.practice.startBtn} ({settings.questionsPerSession} {t.common.questions})
-            </Button>
+
+            {/* Active Learning Window status & quick pace control */}
+            <div className="pt-4 border-t border-border flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+                  <span className="font-medium text-text-primary">{t.practice.activePoolTitle}:</span>
+                  <span>
+                    {t.practice.activePoolLearning}:{' '}
+                    <strong className="font-mono text-primary">
+                      {poolStats.activeLearningCount}/{poolStats.cap}
+                    </strong>
+                  </span>
+                  <span>
+                    {t.practice.activePoolDueReviews}:{' '}
+                    <strong className="font-mono text-warning">{poolStats.dueReviewCount}</strong>
+                  </span>
+                  <span>
+                    {t.practice.activePoolBacklog}:{' '}
+                    <strong className="font-mono text-text-primary">{poolStats.newBacklogCount}</strong>
+                  </span>
+                  <span>
+                    {t.practice.activePoolKnown}:{' '}
+                    <strong className="font-mono text-success">{poolStats.knownCount}</strong>
+                  </span>
+                </div>
+                <p className="text-[11px] text-text-secondary">
+                  {poolStats.openNewSlots === 0 && poolStats.newBacklogCount > 0
+                    ? t.practice.activePoolFullHint
+                    : t.practice.activePoolDesc}
+                </p>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                {[15, 25, 40, 60].map((capOpt) => {
+                  const active = (settings.activeLearningCap || 25) === capOpt;
+                  return (
+                    <button
+                      key={capOpt}
+                      type="button"
+                      onClick={() => updateSetting('activeLearningCap', capOpt)}
+                      className={`px-2.5 py-1 rounded-[8px] text-xs font-mono font-medium border transition-ui ${
+                        active
+                          ? 'bg-primary-soft border-primary/40 text-primary'
+                          : 'bg-surface-secondary/60 border-border text-text-secondary hover:text-text-primary'
+                      }`}
+                    >
+                      {capOpt}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">

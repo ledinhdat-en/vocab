@@ -67,8 +67,26 @@ function finalize(
     AudioEngine.speak(currentQuestion.item.term, false, app.settings.speechRate);
   }
 
+  // In-session reinforcement: if missed, re-queue the word 3 questions later (max 1 retry per word)
+  let nextQueue = session.queue;
+  let nextTotalQuestions = session.total_questions;
+  if (!isCorrect) {
+    const existingOccurrences = session.queue.filter((q) => q.itemId === currentQuestion.item.id).length;
+    if (existingOccurrences < 2) {
+      const insertAt = Math.min(session.queue.length, session.index + 4);
+      nextQueue = [
+        ...session.queue.slice(0, insertAt),
+        { itemId: currentQuestion.item.id, mode: currentQuestion.mode },
+        ...session.queue.slice(insertAt),
+      ];
+      nextTotalQuestions = nextQueue.length;
+    }
+  }
+
   const updatedSession: PracticeSession = {
     ...session,
+    queue: nextQueue,
+    total_questions: nextTotalQuestions,
     index: session.index + 1,
     correct: session.correct + (isCorrect ? 1 : 0),
     wrong: session.wrong + (isCorrect ? 0 : 1),
@@ -108,6 +126,7 @@ export const usePracticeStore = create<PracticeState>((set, get) => ({
       items: app.items,
       progressMap: app.progressMap,
       limit: opts?.customConfig?.limit ?? app.settings.questionsPerSession,
+      activeLearningCap: app.settings.activeLearningCap,
       modeOverride: opts?.modeOverride,
       defaultPracticeMode: app.settings.practiceMode,
       customConfig: opts?.customConfig,

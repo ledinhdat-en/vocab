@@ -125,4 +125,68 @@ describe('LearningEngine regression (exact v1 SRS formulas)', () => {
       LearningEngine.selectAdaptiveMode(newItem, {}, null, {}, { canSpeak: true, allowedModes: ['listening', 'active_recall'] })
     ).not.toBe('multiple_choice');
   });
+
+  it('caps new words via Active Learning Window so 2,000-word libraries repeat active words first', () => {
+    const base = STARTER_ITEMS[0]!;
+    const manyItems = Array.from({ length: 200 }, (_, i) => ({
+      ...base,
+      id: `w_${i}`,
+      term: `word_${i}`,
+      normalized_term: `word_${i}`,
+      difficulty: (i % 5) + 1,
+    }));
+
+    const progressMap: Record<string, UserProgress> = {};
+    // 25 words currently in `learning` (not yet due for 10 min), 175 words `new`
+    for (let i = 0; i < 25; i++) {
+      const p = createEmptyProgress(`w_${i}`, new Date(baseNow).toISOString());
+      p.status = 'learning';
+      p.streak = 1;
+      p.correct = 1;
+      p.next_review = new Date(baseNow + 10 * 60 * 1000).toISOString();
+      progressMap[`w_${i}`] = p;
+    }
+
+    const stats = LearningEngine.getLearningPoolStats(manyItems, progressMap, 25, baseNow);
+    expect(stats.activeLearningCount).toBe(25);
+    expect(stats.openNewSlots).toBe(0);
+    expect(stats.newBacklogCount).toBe(175);
+
+    const queue = LearningEngine.buildSessionQueue({
+      items: manyItems,
+      progressMap,
+      limit: 15,
+      activeLearningCap: 25,
+      nowMs: baseNow,
+      canSpeak: true,
+      rng: () => 0.5,
+    });
+    expect(queue).toHaveLength(15);
+    // Zero brand-new words leak into the session while the 25-word active pool is full!
+    const activeIds = new Set(Array.from({ length: 25 }, (_, i) => `w_${i}`));
+    expect(queue.every((q) => activeIds.has(q.itemId))).toBe(true);
+
+    // Once 5 words graduate to `known`, 5 new slots immediately open
+    for (let i = 0; i < 5; i++) {
+      progressMap[`w_${i}`]!.status = 'known';
+      progressMap[`w_${i}`]!.streak = 3;
+      progressMap[`w_${i}`]!.next_review = new Date(baseNow + 3 * 24 * 60 * 60 * 1000).toISOString();
+    }
+    const statsAfter = LearningEngine.getLearningPoolStats(manyItems, progressMap, 25, baseNow);
+    expect(statsAfter.activeLearningCount).toBe(20);
+    expect(statsAfter.openNewSlots).toBe(5);
+    expect(statsAfter.knownCount).toBe(5);
+
+    const queueAfter = LearningEngine.buildSessionQueue({
+      items: manyItems,
+      progressMap,
+      limit: 15,
+      activeLearningCap: 25,
+      nowMs: baseNow,
+      canSpeak: true,
+      rng: () => 0.5,
+    });
+    const newCount = queueAfter.filter((q) => !progressMap[q.itemId]).length;
+    expect(newCount).toBe(5);
+  });
 });

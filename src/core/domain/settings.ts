@@ -9,6 +9,8 @@ export interface UserSettings {
   timerPreset: TimerPreset;
   questionsPerSession: number;
   dailyGoal: number;
+  /** Max concurrent words in `learning` status before new words are admitted. */
+  activeLearningCap: number;
   practiceMode: 'adaptive' | PracticeMode;
   soundEffects: boolean;
   autoPlayAudio: boolean;
@@ -21,6 +23,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   timerPreset: 'normal',
   questionsPerSession: 15,
   dailyGoal: 20,
+  activeLearningCap: 25,
   practiceMode: 'adaptive',
   soundEffects: true,
   autoPlayAudio: true,

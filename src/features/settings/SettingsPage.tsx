@@ -322,6 +322,22 @@ export function SettingsPage() {
                   </Select>
                 </label>
                 <label className="space-y-1.5">
+                  <span className="text-xs text-text-secondary">{t.settings.activeLearningCap}</span>
+                  <Select
+                    value={String(settings.activeLearningCap || 25)}
+                    onChange={(e) => updateSetting('activeLearningCap', Number(e.target.value))}
+                  >
+                    {[15, 25, 40, 60].map((n) => (
+                      <option key={n} value={n}>
+                        {n} {t.common.words}
+                      </option>
+                    ))}
+                  </Select>
+                  <span className="block text-[11px] text-text-secondary leading-relaxed">
+                    {t.settings.activeLearningCapHint}
+                  </span>
+                </label>
+                <label className="space-y-1.5">
                   <span className="text-xs text-text-secondary">{t.settings.timerPreset}</span>
                   <Select
                     value={settings.timerPreset}

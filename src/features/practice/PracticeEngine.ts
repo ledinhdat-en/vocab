@@ -10,6 +10,7 @@ export function createPracticeSession(params: {
   items: VocabularyItem[];
   progressMap: Record<string, UserProgress>;
   limit: number;
+  activeLearningCap?: number;
   modeOverride?: string | null;
   defaultPracticeMode?: 'adaptive' | CustomPracticeConfig['modes'][number];
   customConfig?: CustomPracticeConfig;
@@ -19,6 +20,7 @@ export function createPracticeSession(params: {
     items: params.items,
     progressMap: params.progressMap,
     limit: params.limit,
+    activeLearningCap: params.activeLearningCap,
     modeOverride: params.modeOverride,
     defaultPracticeMode: params.defaultPracticeMode,
     customConfig: params.customConfig,

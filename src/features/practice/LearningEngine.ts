@@ -75,6 +75,64 @@ export const LearningEngine = {
     });
   },
 
+  /**
+   * Summarizes the Active Learning Window (WIP cap) so importing 2,000+ words
+   * never floods sessions with random unseen words before active words are mastered.
+   */
+  getLearningPoolStats(
+    items: VocabularyItem[],
+    progressMap: Record<string, UserProgress>,
+    activeLearningCap = 25,
+    nowMs: number = Date.now()
+  ): {
+    activeLearningCount: number;
+    failedCount: number;
+    dueReviewCount: number;
+    newBacklogCount: number;
+    knownCount: number;
+    openNewSlots: number;
+    cap: number;
+  } {
+    const cap = Math.max(5, Math.round(Number(activeLearningCap) || 25));
+    let activeLearningCount = 0;
+    let failedCount = 0;
+    let dueReviewCount = 0;
+    let newBacklogCount = 0;
+    let knownCount = 0;
+
+    for (const item of items) {
+      if (item.deleted_at) continue;
+      const p = progressMap[item.id];
+      const status = p?.status || 'new';
+      if (status === 'new') {
+        newBacklogCount += 1;
+        continue;
+      }
+      if (status === 'learning') activeLearningCount += 1;
+      else if (status === 'known') knownCount += 1;
+
+      if (p?.needs_review) {
+        failedCount += 1;
+        dueReviewCount += 1;
+      } else {
+        const dueTs = p?.next_review ? new Date(p.next_review).getTime() : 0;
+        if (Number.isNaN(dueTs) || dueTs <= nowMs) {
+          dueReviewCount += 1;
+        }
+      }
+    }
+
+    return {
+      activeLearningCount,
+      failedCount,
+      dueReviewCount,
+      newBacklogCount,
+      knownCount,
+      openNewSlots: Math.max(0, cap - activeLearningCount),
+      cap,
+    };
+  },
+
   getWeakWords(
     items: VocabularyItem[],
     progressMap: Record<string, UserProgress>,
@@ -189,6 +247,8 @@ export const LearningEngine = {
     items: VocabularyItem[];
     progressMap: Record<string, UserProgress>;
     limit: number;
+    activeLearningCap?: number;
+    nowMs?: number;
     modeOverride?: string | null;
     defaultPracticeMode?: 'adaptive' | PracticeMode;
     customConfig?: CustomPracticeConfig;
@@ -198,8 +258,10 @@ export const LearningEngine = {
     rng?: () => number;
   }): PracticeSessionQueueEntry[] {
     const rng = params.rng ?? Math.random;
+    const nowMs = params.nowMs ?? Date.now();
     const maxQ = Math.max(1, Number(params.customConfig?.limit ?? params.limit) || 15);
-    const activeItems = params.items.filter((i) => !i.deleted_at);
+    const cap = Math.max(5, Math.round(Number(params.activeLearningCap) || 25));
+    let activeItems = params.items.filter((i) => !i.deleted_at);
     const shuffle = <T>(arr: T[]): T[] => [...arr].sort(() => rng() - 0.5);
 
     const practiceMode =
@@ -212,19 +274,51 @@ export const LearningEngine = {
         ? params.modeOverride
         : params.defaultPracticeMode || 'adaptive';
 
+    // Apply collection & custom/mode filters first so priority bucketing operates on eligible items
+    if (params.collectionItemIds) {
+      activeItems = activeItems.filter((i) => params.collectionItemIds!.has(i.id));
+    }
+
+    if (params.customConfig) {
+      const { statuses, difficultyMin, difficultyMax, modes } = params.customConfig;
+      if (statuses.length > 0) {
+        activeItems = activeItems.filter((i) =>
+          statuses.includes(params.progressMap[i.id]?.status || 'new')
+        );
+      }
+      if (typeof difficultyMin === 'number') {
+        activeItems = activeItems.filter((i) => i.difficulty >= difficultyMin);
+      }
+      if (typeof difficultyMax === 'number') {
+        activeItems = activeItems.filter((i) => i.difficulty <= difficultyMax);
+      }
+      if (modes.length > 0) {
+        activeItems = activeItems.filter((item) =>
+          this.getEligibleModes(item, { canSpeak: params.canSpeak }).some((m) => modes.includes(m))
+        );
+      }
+    } else if (practiceMode !== 'adaptive' && practiceMode in MODES_META) {
+      const m = practiceMode as PracticeMode;
+      activeItems = activeItems.filter((item) =>
+        this.getEligibleModes(item, { canSpeak: params.canSpeak }).includes(m)
+      );
+    }
+
+    if (!activeItems.length) return [];
+
     let pool: VocabularyItem[] = [];
     const group = params.customConfig?.focusedGroup || params.modeOverride;
+    const onlyNewRequested =
+      group === 'new' ||
+      (params.customConfig?.statuses?.length === 1 && params.customConfig.statuses[0] === 'new');
 
     if (group === 'weak') {
       pool = this.getWeakWords(activeItems, params.progressMap, params.logs).map((w) => w.item);
       if (!pool.length) return [];
-    } else if (group === 'due') {
-      pool = shuffle(this.getDueItems(activeItems, params.progressMap));
-      if (!pool.length) return [];
-    } else if (group === 'new') {
-      pool = shuffle(
-        activeItems.filter((i) => (params.progressMap[i.id]?.status || 'new') === 'new')
-      );
+    } else if (onlyNewRequested) {
+      pool = [...activeItems]
+        .filter((i) => (params.progressMap[i.id]?.status || 'new') === 'new')
+        .sort((a, b) => a.difficulty - b.difficulty || b.created_at.localeCompare(a.created_at));
       if (!pool.length) return [];
     } else if (group === 'recent') {
       pool = [...activeItems]
@@ -239,37 +333,87 @@ export const LearningEngine = {
         });
       if (!pool.length) return [];
     } else {
-      const dueIds = new Set(this.getDueItems(activeItems, params.progressMap).map((i) => i.id));
-      const due = shuffle(activeItems.filter((i) => dueIds.has(i.id)));
-      const rest = shuffle(activeItems.filter((i) => !dueIds.has(i.id)));
-      pool = [...due, ...rest];
-    }
+      // Priority-tiered Active Learning Window:
+      // 1) Failed / lapsed (`needs_review`)
+      // 2) Due `learning` words (10m / 24h)
+      // 3) Due `known` reviews (3d / 7d / 14d+)
+      // 4) Controlled `new` words ONLY up to open slots in the Active Learning Window
+      // 5) Active `learning` words waiting for timer (drill current cohort until `known`!)
+      // 6) Future `known` words (only for non-'due' sessions if pool still short)
+      const failed: VocabularyItem[] = [];
+      const dueLearning: VocabularyItem[] = [];
+      const dueKnown: VocabularyItem[] = [];
+      const waitingLearning: VocabularyItem[] = [];
+      const newBacklog: VocabularyItem[] = [];
+      const futureKnown: VocabularyItem[] = [];
 
-    if (params.collectionItemIds) {
-      pool = pool.filter((i) => params.collectionItemIds!.has(i.id));
-    }
+      const dueTsOf = (it: VocabularyItem) => {
+        const nr = params.progressMap[it.id]?.next_review;
+        if (!nr) return 0;
+        const ts = new Date(nr).getTime();
+        return Number.isNaN(ts) ? 0 : ts;
+      };
 
-    if (params.customConfig) {
-      const { statuses, difficultyMin, difficultyMax, modes } = params.customConfig;
-      if (statuses.length > 0) {
-        pool = pool.filter((i) => statuses.includes(params.progressMap[i.id]?.status || 'new'));
+      for (const item of activeItems) {
+        const p = params.progressMap[item.id];
+        const status = p?.status || 'new';
+        if (status === 'new') {
+          newBacklog.push(item);
+          continue;
+        }
+        if (p?.needs_review) {
+          failed.push(item);
+          continue;
+        }
+        const dueTs = dueTsOf(item);
+        const isDue = dueTs <= nowMs;
+        if (status === 'learning') {
+          if (isDue) dueLearning.push(item);
+          else waitingLearning.push(item);
+        } else {
+          if (isDue) dueKnown.push(item);
+          else futureKnown.push(item);
+        }
       }
-      if (typeof difficultyMin === 'number') {
-        pool = pool.filter((i) => i.difficulty >= difficultyMin);
-      }
-      if (typeof difficultyMax === 'number') {
-        pool = pool.filter((i) => i.difficulty <= difficultyMax);
-      }
-      if (modes.length > 0) {
-        pool = pool.filter((item) =>
-          this.getEligibleModes(item, { canSpeak: params.canSpeak }).some((m) => modes.includes(m))
-        );
-      }
-    } else if (practiceMode !== 'adaptive' && practiceMode in MODES_META) {
-      const m = practiceMode as PracticeMode;
-      pool = pool.filter((item) =>
-        this.getEligibleModes(item, { canSpeak: params.canSpeak }).includes(m)
+
+      // Sort within each tier: most urgent / oldest due first; coherent difficulty for new words
+      failed.sort(
+        (a, b) =>
+          (params.progressMap[b.id]?.wrong || 0) - (params.progressMap[a.id]?.wrong || 0) ||
+          dueTsOf(a) - dueTsOf(b)
       );
+      dueLearning.sort((a, b) => dueTsOf(a) - dueTsOf(b));
+      dueKnown.sort((a, b) => dueTsOf(a) - dueTsOf(b));
+      waitingLearning.sort((a, b) => dueTsOf(a) - dueTsOf(b));
+      newBacklog.sort(
+        (a, b) => a.difficulty - b.difficulty || b.created_at.localeCompare(a.created_at)
+      );
+      futureKnown.sort((a, b) => dueTsOf(a) - dueTsOf(b));
+
+      const activeLearningTotal = failed.length + dueLearning.length + waitingLearning.length;
+      const openSlots = Math.max(0, cap - activeLearningTotal);
+
+      // Keep urgent reviews first (light shuffle only when > maxQ so order feels natural)
+      const urgentReviews = [...failed, ...dueLearning, ...dueKnown];
+      const admittedNew = newBacklog.slice(0, openSlots);
+
+      if (group === 'due') {
+        // Due tab: prioritize urgent reviews, then open new slots, then waiting active cohort
+        pool = [...urgentReviews, ...admittedNew, ...waitingLearning];
+      } else {
+        // Adaptive / mode practice:
+        // If active window is full (openSlots === 0), drill `waitingLearning` right away so
+        // words graduate to `known` fast and unlock fresh batches from a 2,000-word library.
+        const reviewAndWaiting = [...urgentReviews, ...waitingLearning];
+        if (openSlots === 0 && reviewAndWaiting.length > 0) {
+          pool = [...reviewAndWaiting, ...futureKnown];
+        } else {
+          pool = [...urgentReviews, ...admittedNew, ...waitingLearning, ...futureKnown];
+        }
+      }
+
+      // Lightly shuffle the selected slice so questions don't feel mechanically sorted
+      pool = shuffle(pool.slice(0, maxQ));
     }
 
     if (!pool.length) return [];
