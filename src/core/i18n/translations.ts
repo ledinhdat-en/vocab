@@ -239,7 +239,7 @@ export const TRANSLATIONS = {
       activePoolDueReviews: 'Cần ôn',
       activePoolBacklog: 'Từ mới chờ',
       activePoolKnown: 'Đã nhớ',
-      activePoolFullHint: 'Vùng học đã đầy — hệ thống ưu tiên lặp lại nhóm đang học cho đến khi thuộc rồi mới mở thêm từ mới.',
+      activePoolFullHint: 'Vùng học đã đầy — hệ thống tự khóa cụm {cap} từ gần thuộc nhất để lặp liên tục tới khi lên Đã nhớ rồi mới cuốn tiếp.',
     },
     vocabulary: {
       tabs: {
@@ -880,7 +880,7 @@ export const TRANSLATIONS = {
       activePoolDueReviews: 'Due reviews',
       activePoolBacklog: 'New backlog',
       activePoolKnown: 'Mastered',
-      activePoolFullHint: 'Active window full — repeating current learning words until mastered before adding new ones.',
+      activePoolFullHint: 'Active window full — locking onto a focused cohort of {cap} closest-to-mastery words until they graduate.',
     },
     vocabulary: {
       tabs: {

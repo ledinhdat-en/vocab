@@ -333,17 +333,15 @@ export const LearningEngine = {
         });
       if (!pool.length) return [];
     } else {
-      // Priority-tiered Active Learning Window:
-      // 1) Failed / lapsed (`needs_review`)
-      // 2) Due `learning` words (10m / 24h)
-      // 3) Due `known` reviews (3d / 7d / 14d+)
-      // 4) Controlled `new` words ONLY up to open slots in the Active Learning Window
-      // 5) Active `learning` words waiting for timer (drill current cohort until `known`!)
-      // 6) Future `known` words (only for non-'due' sessions if pool still short)
-      const failed: VocabularyItem[] = [];
-      const dueLearning: VocabularyItem[] = [];
+      // Priority-tiered Active Learning Window + Focus Cohort Lock:
+      // 1) Even if a user already has hundreds of `learning` words (e.g. 800+ from older sessions),
+      //    lock onto a deterministic Focus Cohort of `cap` (15–60) words — prioritizing words
+      //    actively drilled in the last 24h and words closest to graduating (`streak 2 -> 1 -> 0`) —
+      //    so consecutive sessions repeat the SAME tight cohort until words graduate to `known`.
+      // 2) Reserve a small share (up to ~20%) for due `known` reviews so mature words stay fresh.
+      // 3) Only admit `new` backlog words when `allLearning.length < cap`.
+      const allLearning: VocabularyItem[] = [];
       const dueKnown: VocabularyItem[] = [];
-      const waitingLearning: VocabularyItem[] = [];
       const newBacklog: VocabularyItem[] = [];
       const futureKnown: VocabularyItem[] = [];
 
@@ -354,6 +352,13 @@ export const LearningEngine = {
         return Number.isNaN(ts) ? 0 : ts;
       };
 
+      const updatedTsOf = (it: VocabularyItem) => {
+        const up = params.progressMap[it.id]?.updated_at;
+        if (!up) return 0;
+        const ts = new Date(up).getTime();
+        return Number.isNaN(ts) ? 0 : ts;
+      };
+
       for (const item of activeItems) {
         const p = params.progressMap[item.id];
         const status = p?.status || 'new';
@@ -361,54 +366,94 @@ export const LearningEngine = {
           newBacklog.push(item);
           continue;
         }
-        if (p?.needs_review) {
-          failed.push(item);
+        if (status === 'learning' || p?.needs_review) {
+          allLearning.push(item);
           continue;
         }
         const dueTs = dueTsOf(item);
-        const isDue = dueTs <= nowMs;
-        if (status === 'learning') {
-          if (isDue) dueLearning.push(item);
-          else waitingLearning.push(item);
-        } else {
-          if (isDue) dueKnown.push(item);
-          else futureKnown.push(item);
-        }
+        if (dueTs <= nowMs) dueKnown.push(item);
+        else futureKnown.push(item);
       }
 
-      // Sort within each tier: most urgent / oldest due first; coherent difficulty for new words
-      failed.sort(
-        (a, b) =>
-          (params.progressMap[b.id]?.wrong || 0) - (params.progressMap[a.id]?.wrong || 0) ||
-          dueTsOf(a) - dueTsOf(b)
-      );
-      dueLearning.sort((a, b) => dueTsOf(a) - dueTsOf(b));
+      // Deterministic Focus Cohort ranking:
+      // - Keep words practiced within the last 24h locked in the cohort until they graduate
+      // - Prefer higher streak (streak 2 needs only 1 hit to graduate to `known`!)
+      // - Then failed (`needs_review`), then most recently practiced, then stable id
+      const recentCutoffMs = nowMs - 24 * 60 * 60 * 1000;
+      allLearning.sort((a, b) => {
+        const ua = updatedTsOf(a);
+        const ub = updatedTsOf(b);
+        const aRecent = ua >= recentCutoffMs ? 1 : 0;
+        const bRecent = ub >= recentCutoffMs ? 1 : 0;
+        if (aRecent !== bRecent) return bRecent - aRecent;
+
+        const sa = params.progressMap[a.id]?.streak || 0;
+        const sb = params.progressMap[b.id]?.streak || 0;
+        if (sa !== sb) return sb - sa;
+
+        const fa = params.progressMap[a.id]?.needs_review ? 1 : 0;
+        const fb = params.progressMap[b.id]?.needs_review ? 1 : 0;
+        if (fa !== fb) return fb - fa;
+
+        if (ua !== ub) return ub - ua;
+        return a.id.localeCompare(b.id);
+      });
+
+      const focusCohort = allLearning.slice(0, cap);
+
+      // Inside the locked Focus Cohort, drill missed/due words first, then soonest-due waiting words
+      const cohortFailed: VocabularyItem[] = [];
+      const cohortDue: VocabularyItem[] = [];
+      const cohortWaiting: VocabularyItem[] = [];
+      for (const item of focusCohort) {
+        const p = params.progressMap[item.id];
+        if (p?.needs_review) cohortFailed.push(item);
+        else if (dueTsOf(item) <= nowMs) cohortDue.push(item);
+        else cohortWaiting.push(item);
+      }
+      cohortFailed.sort((a, b) => dueTsOf(a) - dueTsOf(b));
+      cohortDue.sort((a, b) => dueTsOf(a) - dueTsOf(b));
+      cohortWaiting.sort((a, b) => dueTsOf(a) - dueTsOf(b));
+
       dueKnown.sort((a, b) => dueTsOf(a) - dueTsOf(b));
-      waitingLearning.sort((a, b) => dueTsOf(a) - dueTsOf(b));
       newBacklog.sort(
         (a, b) => a.difficulty - b.difficulty || b.created_at.localeCompare(a.created_at)
       );
       futureKnown.sort((a, b) => dueTsOf(a) - dueTsOf(b));
 
-      const activeLearningTotal = failed.length + dueLearning.length + waitingLearning.length;
-      const openSlots = Math.max(0, cap - activeLearningTotal);
-
-      // Keep urgent reviews first (light shuffle only when > maxQ so order feels natural)
-      const urgentReviews = [...failed, ...dueLearning, ...dueKnown];
+      const openSlots = Math.max(0, cap - allLearning.length);
       const admittedNew = newBacklog.slice(0, openSlots);
 
+      // Cap due `known` reviews per session when actively drilling a learning cohort
+      // so mature reviews stay healthy without hijacking repetition of the active cohort
+      const maxKnownShare =
+        focusCohort.length > 0 ? Math.max(2, Math.floor(maxQ * 0.2)) : maxQ;
+      const selectedDueKnown = dueKnown.slice(0, maxKnownShare);
+      const overflowDueKnown = dueKnown.slice(maxKnownShare);
+
       if (group === 'due') {
-        // Due tab: prioritize urgent reviews, then open new slots, then waiting active cohort
-        pool = [...urgentReviews, ...admittedNew, ...waitingLearning];
+        pool = [
+          ...cohortFailed,
+          ...cohortDue,
+          ...selectedDueKnown,
+          ...admittedNew,
+          ...cohortWaiting,
+          ...overflowDueKnown,
+        ];
       } else {
-        // Adaptive / mode practice:
-        // If active window is full (openSlots === 0), drill `waitingLearning` right away so
-        // words graduate to `known` fast and unlock fresh batches from a 2,000-word library.
-        const reviewAndWaiting = [...urgentReviews, ...waitingLearning];
-        if (openSlots === 0 && reviewAndWaiting.length > 0) {
-          pool = [...reviewAndWaiting, ...futureKnown];
+        const cohortOrdered = [...cohortFailed, ...cohortDue, ...cohortWaiting];
+        if (openSlots === 0 && cohortOrdered.length > 0) {
+          pool = [...cohortOrdered, ...selectedDueKnown, ...overflowDueKnown, ...futureKnown];
         } else {
-          pool = [...urgentReviews, ...admittedNew, ...waitingLearning, ...futureKnown];
+          pool = [
+            ...cohortFailed,
+            ...cohortDue,
+            ...selectedDueKnown,
+            ...admittedNew,
+            ...cohortWaiting,
+            ...overflowDueKnown,
+            ...futureKnown,
+          ];
         }
       }
 

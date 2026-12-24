@@ -756,8 +756,8 @@ export function PracticePage() {
                   </span>
                 </div>
                 <p className="text-[11px] text-text-secondary">
-                  {poolStats.openNewSlots === 0 && poolStats.newBacklogCount > 0
-                    ? t.practice.activePoolFullHint
+                  {poolStats.openNewSlots === 0
+                    ? t.practice.activePoolFullHint.replace('{cap}', String(poolStats.cap))
                     : t.practice.activePoolDesc}
                 </p>
               </div>

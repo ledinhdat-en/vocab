@@ -189,4 +189,65 @@ describe('LearningEngine regression (exact v1 SRS formulas)', () => {
     const newCount = queueAfter.filter((q) => !progressMap[q.itemId]).length;
     expect(newCount).toBe(5);
   });
+
+  it('locks onto a stable Focus Cohort when hundreds of legacy learning words are already overdue', () => {
+    const base = STARTER_ITEMS[0]!;
+    const items = Array.from({ length: 300 }, (_, i) => ({
+      ...base,
+      id: `l_${String(i).padStart(3, '0')}`,
+      term: `term_${i}`,
+      normalized_term: `term_${i}`,
+    }));
+
+    const progressMap: Record<string, UserProgress> = {};
+    // 300 overdue `learning` words from past sessions (mix of streak 0, 1, 2)
+    for (let i = 0; i < 300; i++) {
+      const p = createEmptyProgress(items[i]!.id, new Date(baseNow - (300 - i) * 3600_000).toISOString());
+      p.status = 'learning';
+      p.streak = i < 40 ? 2 : i < 200 ? 1 : 0;
+      p.correct = p.streak;
+      p.next_review = new Date(baseNow - (300 - i) * 60_000).toISOString();
+      p.updated_at = new Date(baseNow - 48 * 3600_000 - i * 1000).toISOString();
+      progressMap[items[i]!.id] = p;
+    }
+
+    // Session 1 with cap=15, limit=15 picks 15 words from the top Focus Cohort (streak 2)
+    const s1 = LearningEngine.buildSessionQueue({
+      items,
+      progressMap,
+      limit: 15,
+      activeLearningCap: 15,
+      nowMs: baseNow,
+      canSpeak: true,
+      rng: () => 0.5,
+    });
+    expect(s1).toHaveLength(15);
+    const s1Ids = new Set(s1.map((q) => q.itemId));
+
+    // Simulate user answering Session 1 (say 10 get wrong -> streak 0, 5 stay learning at streak 2)
+    const afterNow = baseNow + 60_000;
+    for (const entry of s1) {
+      const prev = progressMap[entry.itemId]!;
+      progressMap[entry.itemId] = {
+        ...prev,
+        streak: 1,
+        needs_review: false,
+        next_review: new Date(afterNow + 10 * 60_000).toISOString(),
+        updated_at: new Date(afterNow).toISOString(),
+      };
+    }
+
+    // Session 2 immediately after MUST repeat the EXACT same 15 words instead of drifting to 15 new ones from the 300 backlog!
+    const s2 = LearningEngine.buildSessionQueue({
+      items,
+      progressMap,
+      limit: 15,
+      activeLearningCap: 15,
+      nowMs: afterNow + 10_000,
+      canSpeak: true,
+      rng: () => 0.5,
+    });
+    expect(s2).toHaveLength(15);
+    expect(s2.every((q) => s1Ids.has(q.itemId))).toBe(true);
+  });
 });
