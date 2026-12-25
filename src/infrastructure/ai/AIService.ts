@@ -22,6 +22,7 @@ import {
 import { detectDuplicates } from '@/core/services/VocabularyService';
 import { AIHistoryRepository } from '@/infrastructure/database/local/ai-history.repository';
 import { hashString, normalizeAnswer } from '@/core/utils/normalize';
+import { formatWordEntryForPrompt, parseWordListInput } from '@/core/utils/wordList';
 import { uid } from '@/core/utils/id';
 import { getErrorMessage } from '@/core/utils/errors';
 import type { AIProvider } from './AIProvider';
@@ -236,7 +237,7 @@ export class AIService {
     const candidates: AICandidateItem[] = [];
 
     for (const item of outputs) {
-      const normKey = normalizeAnswer(item.term);
+      const normKey = item.term.trim().toLowerCase().replace(/[^a-z0-9\s'-]+/g, '').replace(/\s+/g, ' ');
       if (!normKey || seenBatchNorms.has(normKey)) continue;
       seenBatchNorms.add(normKey);
 
@@ -567,47 +568,44 @@ export class AIService {
       onStage?: (stage: string) => void;
     }
   ): Promise<AIBatchGenerationResult> {
-    const seen = new Set<string>();
-    const tokens: string[] = [];
-    for (const raw of rawList.split(/[\n,;]+/)) {
-      const trimmed = raw.trim();
-      const norm = normalizeAnswer(trimmed);
-      if (!trimmed || !norm || seen.has(norm)) continue;
-      seen.add(norm);
-      tokens.push(trimmed);
+    const parsedInput = parseWordListInput(rawList);
+    const entries = parsedInput.entries;
+
+    if (!entries.length) {
+      throw new Error('Vui lòng nhập ít nhất 1 từ hoặc cụm từ tiếng Anh hợp lệ.');
     }
 
-    if (!tokens.length) throw new Error('Vui lòng nhập ít nhất 1 từ hoặc cụm từ.');
-    if (tokens.length > APP_CONFIG.aiLimits.maxWordsBatch) {
-      throw new Error(
-        `Mỗi lượt tối đa ${APP_CONFIG.aiLimits.maxWordsBatch} từ để đảm bảo chất lượng.`
-      );
-    }
-
-    // Split into fast sub-batches of 10 words so large lists never hit 10s timeout or JSON cutoff
-    const BATCH_SIZE = 10;
-    const batches: string[][] = [];
-    for (let i = 0; i < tokens.length; i += BATCH_SIZE) {
-      batches.push(tokens.slice(i, i + BATCH_SIZE));
+    // No word-count cap: automatically split into fast sub-batches so large pasted lists
+    // or tables never hit output-token cutoffs or timeouts.
+    const batchSize = APP_CONFIG.aiLimits.wordListBatchSize;
+    const batches: typeof entries[] = [];
+    for (let i = 0; i < entries.length; i += batchSize) {
+      batches.push(entries.slice(i, i + batchSize));
     }
 
     const label =
       opts?.title?.trim() ||
-      (tokens.length <= 3
-        ? tokens.join(', ')
-        : `${tokens.slice(0, 3).join(', ')} (+${tokens.length - 3})`);
+      (entries.length <= 3
+        ? entries.map((e) => e.term).join(', ')
+        : `${entries
+            .slice(0, 3)
+            .map((e) => e.term)
+            .join(', ')} (+${entries.length - 3})`);
 
     return this.runMultiChunkVocabTask({
       taskType: 'word_list_generation',
       inputTitle: label,
       systemPrompt: resolveSystemPrompt('word_list_generation', cfg.customSystemPrompts),
       promptVersion: PROMPTS.wordListGeneration.version,
-      rawInputForHash: `${tokens.join('\n')}::${opts?.contextHint || ''}`,
+      rawInputForHash: `${entries.map(formatWordEntryForPrompt).join('\n')}::${opts?.contextHint || ''}`,
       cfg,
       existingItems,
       chunkCount: batches.length,
       buildChunkPrompts: (_excluded, idx) =>
-        PROMPTS.wordListGeneration.buildUser(batches[idx]!.join('\n'), opts?.contextHint),
+        PROMPTS.wordListGeneration.buildUser(
+          batches[idx]!.map(formatWordEntryForPrompt).join('\n'),
+          opts?.contextHint
+        ),
       signal: opts?.signal,
       onStage: opts?.onStage,
     });

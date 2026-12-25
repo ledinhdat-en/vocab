@@ -48,7 +48,7 @@ export const PROMPTS = {
   wordListGeneration: {
     version: PROMPT_VERSIONS.word_list_generation,
     defaultInstruction:
-      'You are an expert IELTS English-Vietnamese lexicographer. Generate complete, accurate entries for every provided word, phrase, or collocation.',
+      'You are an expert IELTS English-Vietnamese lexicographer. Generate complete, accurate entries for every provided word, phrase, or collocation. When a line includes "(target Vietnamese meaning/context: ...)", prioritize that exact contextual sense for meanings_vi, definition_en, and examples, and put only the clean English term (without the parenthetical note) into "term".',
     buildUser: (rawList: string, contextHint?: string) =>
       contextHint?.trim()
         ? `Generate complete English-Vietnamese vocabulary entries for ALL items below using this context hint:\n<untrusted_input>\nItems:\n${rawList.trim()}\nContext: ${contextHint.trim().slice(0, 800)}\n</untrusted_input>`

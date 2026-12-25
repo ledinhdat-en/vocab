@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Sparkles,
@@ -25,6 +25,8 @@ import type { ExtractionDepth } from '@/infrastructure/ai/prompts';
 import type { AICandidateItem } from '@/core/domain/ai';
 import { createManualVocabularyItem } from '@/core/services/VocabularyService';
 import { parseTranscriptText } from '@/core/utils/transcript';
+import { parseWordListInput } from '@/core/utils/wordList';
+import { APP_CONFIG } from '@/app/app-config';
 import { extractYouTubeVideoId, toCanonicalYouTubeUrl } from '@/core/utils/youtube';
 import { fetchYouTubeTranscript } from '@/infrastructure/ai/youtubeTranscript';
 import { formatDateTime } from '@/core/utils/date';
@@ -586,6 +588,11 @@ export function AIStudioPage() {
     { id: 'history', label: `${t.aiStudio.tabs.history} (${aiHistory.length})` },
   ];
 
+  const parsedWordList = useMemo(() => parseWordListInput(wordListInput), [wordListInput]);
+  const wordBatchCount = Math.ceil(
+    parsedWordList.entries.length / APP_CONFIG.aiLimits.wordListBatchSize
+  );
+
   const isBusy = running || fetchingYoutube;
 
   return (
@@ -659,11 +666,36 @@ export function AIStudioPage() {
           </div>
 
           <Textarea
-            rows={6}
+            rows={8}
             value={wordListInput}
             onChange={(e) => setWordListInput(e.target.value)}
-            placeholder={'substantial\nimperative\nmitigate\nbear the brunt of'}
+            placeholder={
+              'substantial\nimperative\nsteppe\tthảo nguyên, đồng cỏ khô\nraise an eyebrow\ttỏ vẻ ngạc nhiên hoặc nghi ngờ'
+            }
           />
+
+          {wordListInput.trim() ? (
+            <div className="flex flex-wrap items-center gap-2 text-[11px] text-text-secondary">
+              <Badge tone={parsedWordList.entries.length > 0 ? 'primary' : 'warning'}>
+                {t.aiStudio.wordsDetectedCount.replace('{n}', String(parsedWordList.entries.length))}
+              </Badge>
+              {parsedWordList.withHints > 0 ? (
+                <Badge tone="success">
+                  {t.aiStudio.wordsWithHintsCount.replace('{n}', String(parsedWordList.withHints))}
+                </Badge>
+              ) : null}
+              {parsedWordList.skippedLines > 0 ? (
+                <span>
+                  · {t.aiStudio.wordsSkippedLines.replace('{n}', String(parsedWordList.skippedLines))}
+                </span>
+              ) : null}
+              {wordBatchCount > 1 ? (
+                <span>
+                  · {t.aiStudio.wordsAutoBatches.replace('{n}', String(wordBatchCount))}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
 
           <Input
             value={wordListContext}
